@@ -17,9 +17,18 @@ import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatCard } from "@/components/ui/stat-card";
 import { useOnlineStatus } from "@/hooks/use-online-status";
-import { queueReturnCreate, getReturnsPendingCount } from "@/lib/offline/sync";
+import { queueReturnCreate, queueReturnAction, getReturnsPendingCount } from "@/lib/offline/sync";
 import { db } from "@/lib/offline/db";
 import { usePendingReturns, useMediflowSynced } from "@/lib/offline/pending-overlay";
+import { cachedFetch, invalidateCache } from "@/lib/offline/cached-fetch";
+
+// A return changes stock and revenue — drop cached snapshots so Inventory /
+// Dashboard re-fetch fresh data instead of silently serving the stale one.
+function invalidateAfterReturn(){
+  invalidateCache("/api/inventory");
+  invalidateCache("/api/dashboard");
+  invalidateCache("/api/products");
+}
 
 type ReturnType = 'SALES' | 'PURCHASE';
 const reasons = ["Damaged","Expired","Near Expiry","Wrong Product","Wrong Quantity","Wrong Batch","Quality Issue","Customer Return","Supplier Error","Recall","Duplicate Sale","Pricing Error","Packaging Issue","Delivery Discrepancy","Other"];
@@ -94,6 +103,32 @@ export default function ReturnsPage(){
   React.useEffect(()=>{ const id=setTimeout(()=>setDebouncedQ(q),300); return ()=>clearTimeout(id); },[q]);
   React.useEffect(()=>{ getReturnsPendingCount().then(c=>setPendingCount(c)).catch(()=>{}); const id=setInterval(()=> getReturnsPendingCount().then(c=>setPendingCount(c)).catch(()=>{}),5000); return ()=>clearInterval(id); },[]);
 
+  // Deep-link support: the Suppliers page uses "Create Return" which navigates
+  // here with ?supplier_id=…&po_id=…. Open the Purchase Return wizard with the
+  // supplier's most recent PO preloaded so staff land directly in the form.
+  const preloadRef=React.useRef(false);
+  React.useEffect(()=>{
+    if(preloadRef.current) return; preloadRef.current=true;
+    (async()=>{
+      try{
+        const sp=new URLSearchParams(window.location.search);
+        const sid=sp.get("supplier_id"); const poid=sp.get("po_id");
+        if(!sid && !poid) return;
+        let targetId=poid;
+        if(!targetId && sid){
+          const list=await cachedFetch<any>(`/api/purchases?supplier_id=${encodeURIComponent(sid)}&perPage=1`).catch(()=>null);
+          targetId=list?.data?.[0]?.id ?? null;
+        }
+        setNewType('PURCHASE'); setTypeFilter('purchase'); setShowNew(true);
+        if(targetId){
+          const d=await cachedFetch<any>(`/api/purchases?id=${encodeURIComponent(targetId)}`).catch(()=>null);
+          if(d?.id){ setPoDetail(d); setPoId(d.purchase_number ?? d.id); }
+        }
+        try{ window.history.replaceState({}, "", window.location.pathname); }catch{}
+      }catch{}
+    })();
+  },[]);
+
   const fetchAll=React.useCallback(async()=>{
     setLoading(true); setErr(null);
     try{
@@ -107,11 +142,11 @@ export default function ReturnsPage(){
       if(dateTo) params.set("date_to", dateTo);
       params.set("page", String(page)); params.set("perPage", String(perPage));
       const [salesRes, purchRes, bRes, prodRes, kpiRes]=await Promise.all([
-        fetch(`/api/returns?${params.toString()}`).then(r=>r.json()).catch(()=>({data:[]})),
-        fetch(`/api/purchase-returns?${params.toString()}`).then(r=>r.json()).catch(()=>({data:[]})),
-        fetch("/api/settings").then(r=>r.json()).catch(()=>({branches:[]})),
-        fetch("/api/products?perPage=200").then(r=>r.json()).catch(()=>({data:[]})),
-        fetch(`/api/returns?kpi=1${branchFilter!=='all'?`&branch_id=${branchFilter}`:""}`).then(r=>r.json()).catch(()=>null),
+        cachedFetch<any>(`/api/returns?${params.toString()}`).catch(()=>({data:[]})),
+        cachedFetch<any>(`/api/purchase-returns?${params.toString()}`).catch(()=>({data:[]})),
+        cachedFetch<any>("/api/settings").catch(()=>({branches:[]})),
+        cachedFetch<any>("/api/products?perPage=200").catch(()=>({data:[]})),
+        cachedFetch<any>(`/api/returns?kpi=1${branchFilter!=='all'?`&branch_id=${branchFilter}`:""}`).catch(()=>null),
       ]);
       let salesList = (Array.isArray(salesRes?.data) ? salesRes.data : Array.isArray(salesRes) ? salesRes : []) as any[];
       salesList = salesList.filter(Boolean).map((r:any)=>({...r, _type:'SALES' as const, _orig: r?.sale_id ?? null, _counterparty: r?.sales?.customers?.name ?? r?.customer_id ?? "Walk-in"}));
@@ -177,9 +212,9 @@ export default function ReturnsPage(){
     if(row.pendingSync){ setDetailData({ ...row }); return; }
     try{
       if(row._type==='SALES'){
-        const r=await fetch(`/api/returns?id=${row.id}`); const j=await r.json(); if(r.ok) setDetailData({ ...j, _type:'SALES' });
+        const j:any=await cachedFetch<any>(`/api/returns?id=${row.id}`); if(j && !j.error) setDetailData({ ...j, _type:'SALES' });
       } else {
-        const r=await fetch(`/api/purchase-returns?id=${row.id}`); const j=await r.json(); if(r.ok) setDetailData({ ...j, _type:'PURCHASE' });
+        const j:any=await cachedFetch<any>(`/api/purchase-returns?id=${row.id}`); if(j && !j.error) setDetailData({ ...j, _type:'PURCHASE' });
       }
     }catch{}
   };
@@ -190,10 +225,10 @@ export default function ReturnsPage(){
     const j=await r.json();
     if(j.error || !j.id) {
       // try sale_number search
-      const s2=await fetch(`/api/sales?search=${encodeURIComponent(saleId.trim())}`).then(x=>x.json()).catch(()=>null);
+      const s2=await cachedFetch<any>(`/api/sales?search=${encodeURIComponent(saleId.trim())}`).catch(()=>null);
       const cand = s2?.data?.[0] ?? s2?.[0];
-      if(cand){ const d=await fetch(`/api/sales?id=${cand.id}`).then(x=>x.json()); if(d.id) { setSaleDetail(d); return; } }
-      return alert(j.error || "Sale not found");
+      if(cand){ const d=await cachedFetch<any>(`/api/sales?id=${cand.id}`).catch(()=>null); if(d?.id) { setSaleDetail(d); return; } }
+      return alert(j.error || "Sale not found — offline sale search needs a cached snapshot.");
     }
     setSaleDetail(j);
     // reset qty maps
@@ -205,27 +240,34 @@ export default function ReturnsPage(){
     let j:any=null;
     try{ const r=await fetch(`/api/purchases?id=${poId.trim()}`); j=await r.json(); if(j?.id) { setPoDetail(j); return; } }catch{}
     // search
-    const s2=await fetch(`/api/purchases?search=${encodeURIComponent(poId.trim())}&perPage=5`).then(x=>x.json()).catch(()=>null);
+    const s2=await cachedFetch<any>(`/api/purchases?search=${encodeURIComponent(poId.trim())}&perPage=5`).catch(()=>null);
     const cand=s2?.data?.[0] ?? s2?.[0];
     if(cand){
-      const d=await fetch(`/api/purchases?id=${cand.id}`).then(x=>x.json());
+      const d=await cachedFetch<any>(`/api/purchases?id=${cand.id}`).catch(()=>null);
       if(d?.id) setPoDetail(d);
-      else alert("Purchase not found");
+      else alert("Purchase not found — offline PO lookup needs a cached snapshot.");
     } else alert("Purchase/GRN not found");
   };
 
   const submitSalesReturn=async()=>{
     if(!saleDetail) return;
     if(submitting) return;
-    const items=(saleDetail.sale_items ?? []).filter((it:any)=> (saleQty[it.id] ?? 0) >0).map((it:any)=>({
-      sale_item_id: it.id, product_id: it.product_id, batch_id: it.batch_id,
-      quantity: Math.min(Number(saleQty[it.id]), Number(it.quantity)),
-      reason: saleReason[it.id] ?? commonReason,
-      reason_category: saleReason[it.id] ?? commonReason,
-      return_condition: saleCond[it.id] ?? "SELLABLE",
-      condition: saleCond[it.id] ?? "SELLABLE",
-      inventory_destination: saleDest[it.id] ?? (saleCond[it.id]==='SELLABLE' ? 'SALEABLE' : 'QUARANTINE')
-    }));
+    const items=(saleDetail.sale_items ?? []).map((it:any)=>{
+      const qty=Math.min(Math.floor(Number(saleQty[it.id] ?? 0)), Number(it.quantity));
+      const cond=saleCond[it.id] ?? "SELLABLE";
+      return {
+        sale_item_id: it.id, product_id: it.product_id, batch_id: it.batch_id,
+        quantity: qty,
+        reason: saleReason[it.id] ?? commonReason,
+        reason_category: saleReason[it.id] ?? commonReason,
+        return_condition: cond,
+        condition: cond,
+        // Must stay consistent with condition: an untouched condition select means
+        // SELLABLE, which has to restore saleable stock (previously defaulted to
+        // QUARANTINE here, silently skipping the stock restoration).
+        inventory_destination: saleDest[it.id] ?? (cond==='SELLABLE' ? 'SALEABLE' : cond==='DAMAGED' ? 'DAMAGED' : cond==='EXPIRED' ? 'EXPIRED' : 'QUARANTINE')
+      };
+    }).filter((it:any)=> it.quantity > 0);
     if(!items.length) return alert("Select quantity for at least one item");
     setSubmitting(true);
     const payload:any={ sale_id: saleDetail.id, branch_id: saleDetail.branch_id, reason: commonReason, reason_category: commonReason, resolution: "REFUND", refund_method: refundMethod, items, operation_id: crypto.randomUUID() };
@@ -240,7 +282,7 @@ export default function ReturnsPage(){
       const r=await fetch("/api/returns",{method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload)});
       const j=await r.json();
       if(!r.ok) alert(j.error || "Failed");
-      else { alert(`Return ${j.return_number ?? j.id} created — status pending / refund pending`); setShowNew(false); setSaleDetail(null); fetchAll(); }
+      else { alert(`Return ${j.return_number ?? j.id} created — status pending / refund pending`); invalidateAfterReturn(); setShowNew(false); setSaleDetail(null); fetchAll(); }
     } finally { setSubmitting(false); }
   };
 
@@ -272,7 +314,7 @@ export default function ReturnsPage(){
       const r=await fetch("/api/purchase-returns",{method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload)});
       const j=await r.json();
       if(!r.ok) alert(j.error);
-      else { alert(`Purchase return ${j.return_number ?? j.id} created — pending approval`); setShowNew(false); setPoDetail(null); fetchAll(); }
+      else { alert(`Purchase return ${j.return_number ?? j.id} created — pending approval`); invalidateAfterReturn(); setShowNew(false); setPoDetail(null); fetchAll(); }
     } finally { setSubmitting(false); }
   };
 
@@ -294,10 +336,16 @@ export default function ReturnsPage(){
         if(action==='approve') body={ action:'approve', return_id: row.id };
         else if(action==='complete') body={ action:'complete', return_id: row.id };
       }
+      if(!isOnline){
+        await queueReturnAction(row.id, action, { _type: row._type });
+        alert(`${action} queued offline — will sync when back online.`);
+        invalidateAfterReturn(); fetchAll(); if(showDetail?.id===row.id) openDetail(row);
+        setSubmitting(false); return;
+      }
       const r=await fetch(url,{method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
       const j=await r.json();
       if(!r.ok) alert(j.error);
-      else { fetchAll(); if(showDetail?.id===row.id) openDetail(row); }
+      else { invalidateAfterReturn(); fetchAll(); if(showDetail?.id===row.id) openDetail(row); }
     } finally { setSubmitting(false); }
   };
 
@@ -439,7 +487,7 @@ export default function ReturnsPage(){
                               <TableCell className="text-right">{max}</TableCell>
                               <TableCell><Input type="number" min={0} max={max} value={saleQty[it.id] ?? 0} onChange={e=>setSaleQty(s=>({...s, [it.id]: Math.min(max, Math.max(0, Number(e.target.value)))}))} className="w-20"/></TableCell>
                               <TableCell><Select value={saleReason[it.id] ?? commonReason} onChange={e=>setSaleReason(s=>({...s, [it.id]: e.target.value}))} className="w-[140px]"><option>Customer Return</option>{reasons.map(r=> <option key={r} value={r}>{r}</option>)}</Select></TableCell>
-                              <TableCell><Select value={saleCond[it.id] ?? "SELLABLE"} onChange={e=>{ const v=e.target.value; setSaleCond(s=>({...s, [it.id]: v})); setSaleDest(d=>({...d, [it.id]: v==='SELLABLE'?'SALEABLE':'QUARANTINE'})); }} className="w-[130px]"><option value="SELLABLE">Sealed/Resalable</option><option value="DAMAGED">Damaged</option><option value="EXPIRED">Expired</option><option value="NEAR_EXPIRY">Near Expiry</option><option value="QUALITY_ISSUE">Quality</option></Select></TableCell>
+                              <TableCell><Select value={saleCond[it.id] ?? "SELLABLE"} onChange={e=>{ const v=e.target.value; setSaleCond(s=>({...s, [it.id]: v})); setSaleDest(d=>({...d, [it.id]: v==='SELLABLE'?'SALEABLE': v==='DAMAGED'?'DAMAGED': v==='EXPIRED'?'EXPIRED':'QUARANTINE'})); }} className="w-[130px]"><option value="SELLABLE">Sealed/Resalable</option><option value="DAMAGED">Damaged</option><option value="EXPIRED">Expired</option><option value="NEAR_EXPIRY">Near Expiry</option><option value="QUALITY_ISSUE">Quality</option></Select></TableCell>
                               <TableCell><Badge variant={(saleDest[it.id]??'SALEABLE')==='SALEABLE'?'success':'warning'}>{saleDest[it.id] ?? 'SALEABLE'}</Badge><div className="text-[10px]">{(saleDest[it.id]??'SALEABLE')==='SALEABLE'?'→ batch +3 saleable':'→ quarantine, not saleable'}</div></TableCell>
                             </TableRow>
                           );
@@ -560,8 +608,13 @@ export default function ReturnsPage(){
                             const amt=Number((document.getElementById('refund-amt') as HTMLInputElement)?.value);
                             const method=(document.getElementById('refund-method') as HTMLSelectElement)?.value ?? 'CASH';
                             if(!amt) return alert("Amount");
+                            if(!isOnline){
+                              await queueReturnAction(detailData.id, "refund", { return_id: detailData.id, sale_id: detailData.sale_id, branch_id: detailData.branch_id, amount: amt, payment_method: method });
+                              alert("Refund queued offline — will sync when back online.");
+                              invalidateAfterReturn(); openDetail(showDetail); return;
+                            }
                             const r=await fetch("/api/returns",{method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({action:'refund', return_id: detailData.id, sale_id: detailData.sale_id, branch_id: detailData.branch_id, amount: amt, payment_method: method, operation_id: crypto.randomUUID()})});
-                            const j=await r.json(); if(!r.ok) alert(j.error); else { alert("Refund pending"); openDetail(showDetail); }
+                            const j=await r.json(); if(!r.ok) alert(j.error); else { alert("Refund pending"); invalidateAfterReturn(); openDetail(showDetail); }
                           }}>Create Refund</Button></div>
                           <p className="text-xs text-muted-foreground">Refund uses original sale price (discount/tax preserved), not current product price.</p>
                         </div>

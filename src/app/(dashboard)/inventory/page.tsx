@@ -12,7 +12,7 @@ import { Select } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
-import { Search, Download, RefreshCw, AlertTriangle, Clock, XCircle, ArrowUpDown, Package, TrendingUp, Layers, Scan, Truck, ClipboardList, History, WifiOff, Wifi, Eye, Plus, Trash2, Check, Flame } from "lucide-react";
+import { Search, Download, RefreshCw, AlertTriangle, Clock, XCircle, ArrowUpDown, Package, TrendingUp, Layers, Scan, Truck, ClipboardList, History, WifiOff, Wifi, Eye, Plus, Trash2, Check, Flame, Coins } from "lucide-react";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { cachedFetch } from "@/lib/offline/cached-fetch";
 import { usePendingStock, usePendingDisposals, useMediflowSynced } from "@/lib/offline/pending-overlay";
@@ -170,6 +170,9 @@ export default function InventoryPage() {
   // KPIs
   const totalUnits = React.useMemo(()=> stockMerge.reduce((s:any,r:any)=> s+Number(r.quantity_available),0),[stockMerge]);
   const totalValue = React.useMemo(()=> stockMerge.reduce((s:any,r:any)=> s+Number(r.quantity_available)*Number(r.purchase_price),0),[stockMerge]);
+  const retailValue = React.useMemo(()=> stockMerge.reduce((s:any,r:any)=> s+Number(r.quantity_available)*Number(r.selling_price),0),[stockMerge]);
+  const potentialMargin = retailValue - totalValue;
+  const marginPct = totalValue > 0 ? (potentialMargin / totalValue) * 100 : 0;
   const outOfStock = React.useMemo(()=> {
     const ids=new Set(stockMerge.filter((r:any)=>Number(r.quantity_available)>0).map((r:any)=>r.product_id));
     // approximate: products with no batch? Use lowStock logic; for now count products with zero total
@@ -380,10 +383,15 @@ export default function InventoryPage() {
     }catch(e:any){ alert(e.message); }
   };
 
-  const openDisposalDialog = () => {
+  const openDisposalDialog = (batch?:any) => {
     setDisposalForm({
-      branch_id: branchFilter!=="all" ? branchFilter : (branches[0]?.id ?? ""),
-      product_id:"", batch_id:"", type:"EXPIRED", quantity:"", unit_cost:"", reason:"Expired stock",
+      branch_id: batch?.branch_id ?? (branchFilter!=="all" ? branchFilter : (branches[0]?.id ?? "")),
+      product_id: batch?.product_id ?? "",
+      batch_id: batch?.id ?? "",
+      type: "EXPIRED",
+      quantity: "",
+      unit_cost: batch?.purchase_price != null ? String(batch.purchase_price) : "",
+      reason: "Expired stock",
     });
     setShowDisposal(true);
   };
@@ -395,21 +403,26 @@ export default function InventoryPage() {
   const submitDisposal = async ()=>{
     if(!disposalForm.branch_id) return alert("Select a branch");
     if(!disposalForm.product_id) return alert("Select a product");
+    if(!disposalForm.batch_id) return alert("Select the batch to dispose — stock must be reduced from a specific batch");
     const qty = Number(disposalForm.quantity);
     if(isNaN(qty) || qty<=0) return alert("Quantity must be > 0");
     const product = productOptions.find((p:any)=>p.product_id===disposalForm.product_id);
     const batch = (stockMerge as any[]).find((b:any)=>b.id===disposalForm.batch_id);
+    if(!batch) return alert("Batch not found in current stock");
+    if((batch as any).pendingSync) return alert("This batch is still waiting to sync — dispose it once it exists on the server");
+    if(qty > Number(batch.quantity_available)) return alert(`Quantity exceeds available stock (${batch.quantity_available} u in this batch)`);
     // money auto-calculated: quantity × unit cost stored, valuation/movement/server derive everything else
     const payload: Record<string, unknown> = {
       branch_id: disposalForm.branch_id,
       type: disposalForm.type,
       product_id: disposalForm.product_id,
-      batch_id: disposalForm.batch_id || null,
+      batch_id: disposalForm.batch_id,
       quantity: qty,
       unit_cost: Number(disposalForm.unit_cost) || Number(batch?.purchase_price ?? 0) || 0,
       reason: disposalForm.reason || (disposalForm.type==="EXPIRED" ? "Expired stock" : disposalForm.type==="DAMAGED" ? "Damaged stock" : "Disposal"),
       product_name: product?.name ?? null,
       batch_number: batch?.batch_number ?? null,
+      operation_id: crypto.randomUUID(),
     };
     if(!isOnline){
       try{
@@ -490,8 +503,10 @@ export default function InventoryPage() {
       {error && <Card><CardContent className="p-4 text-sm text-destructive">Failed to load: {error} <Button variant="link" onClick={fetchData}>Retry</Button></CardContent></Card>}
 
       {/* KPIs */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         <StatCard icon={TrendingUp} title="Total Value" value={`UGX ${totalValue.toLocaleString()}`} description={`${totalUnits.toLocaleString()} units • ${stockMerge.length} batches • FEFO cost preserved`}/>
+        <StatCard icon={Coins} accent="text-emerald-600" title="Retail Value" value={`UGX ${retailValue.toLocaleString()}`} description={`Potential revenue if all stock sells • ${totalUnits.toLocaleString()} units`}/>
+        <StatCard icon={Flame} accent="text-emerald-600" title="Potential Margin" value={<span className="text-emerald-600">UGX {potentialMargin.toLocaleString()}</span>} description={`Retail − cost • ${marginPct.toFixed(1)}% margin`}/>
         <StatCard icon={AlertTriangle} accent="text-amber-600" title="Low Stock" value={<span className="text-amber-600">{data.lowStock.length}</span>} description={<>≤ reorder level • {data.kpi?.pendingReceipts ?? 0} pending receipts{" "}<Button variant="link" size="sm" className="p-0 h-auto" onClick={()=>setActiveTab("low-stock")}>View</Button></>} />
         <StatCard icon={Clock} accent="text-amber-600" title="Expiring" value={`${data.expiring.length} (${expiringQty} units)`} description={`≤${expiryThreshold}d • Value UGX ${expiringValue.toLocaleString()}`} />
         <StatCard icon={XCircle} accent="text-destructive" title="Expired / Transfers" value={<span className="text-destructive">{data.expired.length} <span className="text-base">({expiredQty} units blocked)</span></span>} description={`Not sellable (POS excluded) • Pending transfers: ${data.kpi?.pendingTransfers ?? 0}`}/>
@@ -551,7 +566,7 @@ export default function InventoryPage() {
                       <TableCell className="text-xs">{new Date(r.expiry_date).toLocaleDateString()}<div className="text-xs text-muted-foreground">{Math.ceil((new Date(r.expiry_date).getTime()-Date.now())/86400000)}d</div></TableCell>
                       <TableCell className="text-right text-xs">UGX {(Number(r.quantity_available)*Number(r.purchase_price)).toLocaleString()}</TableCell>
                       <TableCell>{getStatusBadge(r)}</TableCell>
-                      <TableCell><Button variant="ghost" size="icon" onClick={()=>{ setSelectedBatch(r); setShowBatch(true); }}><Eye className="h-4 w-4"/></Button></TableCell>
+                      <TableCell><div className="flex items-center gap-1"><Button variant="ghost" size="icon" title="View batch" onClick={()=>{ setSelectedBatch(r); setShowBatch(true); }}><Eye className="h-4 w-4"/></Button>{Number(r.quantity_available)>0 && <Button variant="ghost" size="icon" title="Dispose stock" className="text-destructive" onClick={()=>openDisposalDialog(r)}><Trash2 className="h-4 w-4"/></Button>}</div></TableCell>
                     </TableRow>
                   ))}
                 </TableBody></Table>
@@ -563,7 +578,7 @@ export default function InventoryPage() {
                     <CardContent className="p-3 space-y-2">
                       <div className="flex justify-between gap-2"><div className="min-w-0"><p className="font-semibold text-sm truncate">{r.products?.name}{r.pendingSync && <Badge variant="warning" className="ml-1 text-[10px]">Pending</Badge>}</p><p className="text-xs text-muted-foreground truncate">{r.batch_number} • {r.branches?.name}</p></div>{getStatusBadge(r)}</div>
                       <div className="flex justify-between text-sm"><span>Stock: <strong>{r.quantity_available}</strong> @ UGX {Number(r.purchase_price).toLocaleString()}</span><span className="font-mono text-xs">Exp {new Date(r.expiry_date).toLocaleDateString()}</span></div>
-                      <div className="flex gap-2"><Button size="sm" variant="outline" className="flex-1" onClick={()=>{ setSelectedBatch(r); setShowBatch(true); }}>View</Button><Button size="sm" variant="outline" onClick={()=>{ setAdjustForm({batch_id:r.id, quantity:"", reason:"", type:"ADJUSTMENT_IN"}); setShowAdjustment(true); }}><Plus className="h-4 w-4"/></Button></div>
+                      <div className="flex gap-2"><Button size="sm" variant="outline" className="flex-1" onClick={()=>{ setSelectedBatch(r); setShowBatch(true); }}>View</Button>{Number(r.quantity_available)>0 && <Button size="sm" variant="outline" className="text-destructive" title="Dispose stock" onClick={()=>openDisposalDialog(r)}><Trash2 className="h-4 w-4"/></Button>}<Button size="sm" variant="outline" onClick={()=>{ setAdjustForm({batch_id:r.id, quantity:"", reason:"", type:"ADJUSTMENT_IN"}); setShowAdjustment(true); }}><Plus className="h-4 w-4"/></Button></div>
                     </CardContent>
                   </Card>
                 ))}
@@ -734,7 +749,7 @@ export default function InventoryPage() {
             </div>
             <div><Label>Reason</Label><Input value={disposalForm.reason} onChange={e=>setDisposalForm({...disposalForm, reason:e.target.value})} placeholder="e.g. expired medicine, damaged packaging "/></div>
             {(()=>{ const q=Number(disposalForm.quantity); const c=Number(disposalForm.unit_cost); if(q>0) return <div className="text-sm border rounded p-2 bg-muted/40">Removal value (auto-calculated): <strong>UGX {(q*c).toLocaleString()}</strong>{disposalForm.batch_id ? " — batch stock drops by "+q+" u" : ""}</div>; return null; })()}
-            <div className="flex gap-2 justify-end"><Button variant="outline" onClick={()=>setShowDisposal(false)}>Cancel</Button><Button onClick={submitDisposal} disabled={!disposalForm.branch_id || !disposalForm.product_id || !disposalForm.quantity}>Create {isOnline?"":"& Queue Offline"}</Button></div>
+            <div className="flex gap-2 justify-end"><Button variant="outline" onClick={()=>setShowDisposal(false)}>Cancel</Button><Button onClick={submitDisposal} disabled={!disposalForm.branch_id || !disposalForm.product_id || !disposalForm.batch_id || !disposalForm.quantity}>Create {isOnline?"":"& Queue Offline"}</Button></div>
           </div>
         </DialogContent>
       </Dialog>
@@ -781,6 +796,7 @@ export default function InventoryPage() {
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="outline" onClick={()=>window.location.href=`/products`}>Product Master</Button>
                 <Button size="sm" variant="outline" onClick={()=>{ setAdjustForm({batch_id:selectedBatch.id, quantity:"", reason:"", type:"ADJUSTMENT_IN"}); setShowAdjustment(true); }}>Adjust (+/-)</Button>
+                {Number(selectedBatch.quantity_available)>0 && <Button size="sm" variant="destructive" onClick={()=>{ setShowBatch(false); openDisposalDialog(selectedBatch); }}><Trash2 className="h-4 w-4 mr-1"/>Dispose</Button>}
                 <Button size="sm" variant="outline" onClick={async()=>{
                   const { createBrowserClient } = await import("@/lib/supabase/client");
                   const sb=createBrowserClient();

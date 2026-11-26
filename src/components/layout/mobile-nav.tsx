@@ -6,8 +6,11 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { navItems } from "./sidebar-items";
 import { NAV_PERMISSION_MAP } from "@/lib/permissions-catalog";
+import { Banknote } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { MediFlowMark } from "@/components/brand/mediflow-logo";
+import { useT } from "@/hooks/preferences-context";
+import { cachedFetch } from "@/lib/offline/cached-fetch";
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -21,6 +24,7 @@ import {
   UserCircle,
   BarChart3,
   FileText,
+  CloudSync,
   Settings,
 } from "lucide-react";
 
@@ -32,6 +36,7 @@ interface MobileNavProps {
 const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
   "/dashboard": LayoutDashboard,
   "/pos": ShoppingCart,
+  "/cashier": Banknote,
   "/products": Package,
   "/inventory": Warehouse,
   "/purchases": Truck,
@@ -43,11 +48,13 @@ const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
   "/reports": BarChart3,
   "/users": Users,
   "/audit": FileText,
+  "/sync": CloudSync,
   "/settings": Settings,
 };
 
 export function MobileNav({ open, onOpenChange }: MobileNavProps) {
   const pathname = usePathname();
+  const t = useT();
   const [permissions, setPermissions] = React.useState<string[] | null>(null);
 
   React.useEffect(() => {
@@ -55,12 +62,7 @@ export function MobileNav({ open, onOpenChange }: MobileNavProps) {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/me");
-        if (!res.ok) {
-          if (!cancelled) setPermissions([]);
-          return;
-        }
-        const data = await res.json();
+        const data = await cachedFetch<{ permissions?: string[] }>("/api/me");
         if (!cancelled) setPermissions(data.permissions ?? []);
       } catch {
         if (!cancelled) setPermissions([]);
@@ -113,7 +115,7 @@ export function MobileNav({ open, onOpenChange }: MobileNavProps) {
                     )}
                   >
                     <Icon className={cn("h-5 w-5 shrink-0", isActive ? "text-primary-foreground" : "text-muted-foreground")} />
-                    <span>{item.title}</span>
+                    <span>{t(item.titleKey)}</span>
                   </Link>
                 </li>
               );

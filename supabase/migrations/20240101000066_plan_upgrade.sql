@@ -1,4 +1,4 @@
--- Migration: 00058_plan_upgrade.sql
+-- Migration: 00066_plan_upgrade.sql
 
 ALTER TABLE organizations
   ADD COLUMN IF NOT EXISTS plan_tier text NOT NULL DEFAULT 'drugshop'
@@ -8,8 +8,8 @@ CREATE TABLE IF NOT EXISTS plan_upgrade_requests (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   requested_by uuid REFERENCES profiles(id) ON DELETE SET NULL,
-  from_tier text NOT NULL CHECK (from_tier IN ('drugshop', 'pharmacy')),
-  to_tier text NOT NULL CHECK (to_tier IN ('drugshop', 'pharmacy')),
+  from_tier text NOT NULL CHECK (from_tier IN ('starter', 'pro', 'enterprise', 'drugshop', 'pharmacy')),
+  to_tier text NOT NULL CHECK (to_tier IN ('starter', 'pro', 'enterprise', 'drugshop', 'pharmacy')),
   status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'declined')),
   note text,
   decided_by uuid REFERENCES profiles(id) ON DELETE SET NULL,
@@ -80,10 +80,12 @@ DECLARE
   v_profile profiles%ROWTYPE;
   v_request plan_upgrade_requests%ROWTYPE;
   v_admin record;
+  v_target text;
 BEGIN
-  IF p_to_tier IS DISTINCT FROM 'pharmacy' THEN
+  IF p_to_tier NOT IN ('pharmacy', 'pro') THEN
     RAISE EXCEPTION 'Only pharmacy upgrades can be requested';
   END IF;
+  v_target := 'pro';
 
   SELECT o.* INTO v_org
     FROM profiles p
@@ -95,7 +97,7 @@ BEGIN
     RAISE EXCEPTION 'No organization found for this user';
   END IF;
 
-  IF v_org.plan_tier = p_to_tier THEN
+  IF v_org.plan_tier IN ('pro', 'pharmacy', 'enterprise') THEN
     RAISE EXCEPTION 'This account is already on the pharmacy plan';
   END IF;
 
@@ -118,7 +120,7 @@ BEGIN
   INSERT INTO plan_upgrade_requests (
     organization_id, requested_by, from_tier, to_tier, status, note
   ) VALUES (
-    v_org.id, v_profile.id, v_org.plan_tier, p_to_tier, 'pending', NULLIF(TRIM(p_note), '')
+    v_org.id, v_profile.id, v_org.plan_tier, v_target, 'pending', NULLIF(TRIM(p_note), '')
   )
   RETURNING * INTO v_request;
 
@@ -135,7 +137,7 @@ BEGIN
       'plan_upgrade_requested',
       'Plan upgrade request: ' || COALESCE(v_org.name, 'An organization'),
       COALESCE(v_org.name, 'An organization') || ' requested an upgrade from ' || v_org.plan_tier ||
-      ' to ' || p_to_tier || '. Confirm payment and approve the request from Account Management.'
+      ' to ' || v_target || '. Confirm payment and approve the request from Account Management.'
     );
   END LOOP;
 
@@ -183,7 +185,10 @@ BEGIN
   END IF;
 
   UPDATE organizations
-     SET plan_tier = v_request.to_tier,
+     SET plan_tier = CASE
+       WHEN v_request.to_tier IN ('pharmacy', 'drugshop') THEN 'pro'
+       ELSE v_request.to_tier
+     END,
          updated_at = now()
    WHERE id = v_request.organization_id;
 

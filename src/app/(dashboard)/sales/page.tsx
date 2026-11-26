@@ -15,8 +15,12 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { StatCard } from "@/components/ui/stat-card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useOnlineStatus } from "@/hooks/use-online-status";
+import { useToast } from "@/hooks/use-toast";
+import { useConfirm } from "@/hooks/use-confirm";
+import { queueSaleVoid } from "@/lib/offline/sync";
 import { usePendingSales, useMediflowSynced } from "@/lib/offline/pending-overlay";
 import { cachedFetch } from "@/lib/offline/cached-fetch";
+import { readUserContext, writeUserContext } from "@/lib/offline/user-context";
 import { rankProducts, type PosSearchable } from "@/lib/pos-search";
 
 type Sale = { id:string; sale_number:string; sold_at:string; cashier_id:string; customer_id:string|null; total:number; subtotal:number; discount:number; tax:number; status:string; branch_id:string; profiles?:{full_name:string}; customers?:{name:string; phone:string}; sale_items?: any[] };
@@ -36,6 +40,8 @@ function statusBadge(s:string){
 
 export default function SalesPage(){
   const { isOnline } = useOnlineStatus();
+  const { toast } = useToast();
+  const { confirm, prompt } = useConfirm();
   const pendingSales = usePendingSales();
   const [loading,setLoading]=React.useState(true);
   const [sales,setSales]=React.useState<Sale[]>([]);
@@ -54,6 +60,7 @@ export default function SalesPage(){
   const [page,setPage]=React.useState(1);
   const perPage=14;
   const [branches,setBranches]=React.useState<any[]>([]);
+  const [organization,setOrganization]=React.useState<any>(null);
   const [categories,setCategories]=React.useState<any[]>([]);
   const [kpi,setKpi]=React.useState<any>(null);
   const [detail,setDetail]=React.useState<any>(null);
@@ -156,7 +163,11 @@ export default function SalesPage(){
 
   // load branches/categories (cached for offline)
   React.useEffect(()=>{
-    cachedFetch("/api/settings").then((j:any)=>{ if(j.branches) setBranches(j.branches); }).catch(()=>{});
+    cachedFetch("/api/settings").then((j:any)=>{ if(j.branches) setBranches(j.branches); if(j.organization) setOrganization(j.organization); if(typeof window!=="undefined") writeUserContext({ branches: j.branches ?? undefined, organization: j.organization ?? undefined }); }).catch(()=>{
+      const ctx=readUserContext();
+      if(ctx?.branches) setBranches(ctx.branches);
+      if((ctx as any)?.organization) setOrganization((ctx as any).organization);
+    });
     cachedFetch("/api/categories").then((j:any)=>{ if(Array.isArray(j)) setCategories(j); }).catch(()=>{});
   },[]);
 
@@ -178,12 +189,32 @@ export default function SalesPage(){
   };
 
   const voidSale=async(id:string)=>{
-    if(!confirm("Void this sale? This creates a SALE_RETURN movement (+qty back to batch) and audit log. Irreversible.")) return;
-    const reason=prompt("Reason for void") ?? "User void";
+    const ok=await confirm({
+      title:"Void this sale?",
+      description:"This creates a SALE_RETURN movement (+qty back to batch) and an audit log entry. This cannot be undone.",
+      confirmLabel:"Void sale",
+      destructive:true,
+    });
+    if(!ok) return;
+    const reason=(await prompt({
+      title:"Reason for void",
+      description:"Recorded in the audit log for traceability.",
+      inputLabel:"Reason",
+      placeholder:"e.g. customer changed mind",
+      defaultValue:"User void",
+      confirmLabel:"Confirm void",
+      destructive:true,
+    })) ?? "User void";
+    if(!isOnline){
+      await queueSaleVoid(id, reason);
+      toast({ title:"Void queued offline", description:"Stock restoration + audit will apply once online (idempotent).", variant:"warning" });
+      setDetail(null); fetchData();
+      return;
+    }
     const r=await fetch(`/api/sales`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"void", sale_id:id, reason})});
     const j=await r.json();
-    if(!r.ok) alert(j.error);
-    else { alert("Sale voided — stock restored via movement"); fetchData(); setDetail(null); }
+    if(!r.ok) toast({ title:"Couldn't void sale", description:j.error ?? "Something went wrong.", variant:"error" });
+    else { toast({ title:"Sale voided", description:"Stock restored via movement.", variant:"success" }); fetchData(); setDetail(null); }
   };
 
   const exportSales=(fmt:'csv'|'print')=>{
@@ -415,7 +446,7 @@ export default function SalesPage(){
                 </TabsContent>
 
                 <TabsContent value="receipt" className="mt-4">
-                  <ReceiptComp organization={{name:"MediFlow IQ Pharmacy", address:"Kampala", phone:"+256700123456", registration_number:"REG-2024-001"}} branch={{name: branches.find(b=>b.id===detail.branch_id)?.name ?? "Branch"}} receipt_number={detail.sale_number} sold_at={detail.sold_at} cashier={detail.profiles?.full_name ?? detail.cashier_id} customer={detail.customers?.name} items={(detail.sale_items??[]).map((it:any)=>({name: it.products?.name ?? it.product_id.slice(0,8), quantity: it.quantity, unit_price: Number(it.unit_price), discount: Number(it.discount ?? 0), tax: Number(it.tax ?? 0), subtotal: Number(it.subtotal)}))} subtotal={Number(detail.subtotal)} discount={Number(detail.discount)} tax={Number(detail.tax)} total={Number(detail.total)} payment_method={detail.payments?.[0]?.payment_method ?? "CASH"} payment_reference={detail.payments?.[0]?.reference}/>
+                  <ReceiptComp organization={{name: organization?.name ?? "", address: organization?.address, phone: organization?.phone, registration_number: organization?.registration_number}} branch={{name: branches.find(b=>b.id===detail.branch_id)?.name ?? "Branch"}} receipt_number={detail.sale_number} sold_at={detail.sold_at} cashier={detail.profiles?.full_name ?? detail.cashier_id} customer={detail.customers?.name} items={(detail.sale_items??[]).map((it:any)=>({name: it.products?.name ?? it.product_id.slice(0,8), quantity: it.quantity, unit_price: Number(it.unit_price), discount: Number(it.discount ?? 0), tax: Number(it.tax ?? 0), subtotal: Number(it.subtotal)}))} subtotal={Number(detail.subtotal)} discount={Number(detail.discount)} tax={Number(detail.tax)} total={Number(detail.total)} payment_method={detail.payments?.[0]?.payment_method ?? "CASH"} payment_reference={detail.payments?.[0]?.reference}/>
                   <Button onClick={printReceipt} className="w-full mt-3"><Printer className="h-4 w-4 mr-2"/>Print (58/80mm) — EFRIS QR placeholder</Button>
                 </TabsContent>
               </Tabs>

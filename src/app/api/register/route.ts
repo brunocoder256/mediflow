@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { registrationSchema } from '@/lib/validations/auth';
 import { sanitizeError } from '@/lib/security';
+import { getPlan } from '@/lib/plans';
+import { normalizeCountryCode, getCountry, DEFAULT_COUNTRY_CODE } from '@/lib/regions';
+import { normalizeLanguage } from '@/lib/i18n/config';
 
 /** Platform-scope organization used for audit log entries (matches register_account RPC). */
 const PLATFORM_ORG = 'f0eebc99-9c0b-4ef8-bb6d-6bb9bd380a00';
@@ -16,6 +19,9 @@ const PLATFORM_ORG = 'f0eebc99-9c0b-4ef8-bb6d-6bb9bd380a00';
 export async function POST(req: Request) {
   try {
     const body = await req.json();
+    if (body && typeof body === 'object' && body.plan_tier == null) {
+      body.plan_tier = 'starter';
+    }
     const parsed = registrationSchema.safeParse(body);
     if (!parsed.success) {
       const issue = parsed.error.issues?.[0];
@@ -23,6 +29,14 @@ export async function POST(req: Request) {
     }
     const d = parsed.data;
     const email = d.owner_email.trim().toLowerCase();
+    const planTier = d.plan_tier ?? 'starter';
+    const plan = getPlan(planTier);
+    const countryCode = normalizeCountryCode(d.country) ?? DEFAULT_COUNTRY_CODE;
+    const region = getCountry(countryCode);
+    const orgCurrency = region?.currency ?? 'UGX';
+    const orgTimezone = region?.timezone ?? 'Africa/Kampala';
+    const orgLocale = region?.locale ?? null;
+    const language = normalizeLanguage(d.language);
     const admin = createAdminSupabaseClient();
     const now = new Date().toISOString();
 
@@ -86,8 +100,12 @@ export async function POST(req: Request) {
         address: d.location || null,
         status: 'active',
         plan: 'trial',
-        plan_tier: 'drugshop',
+        plan_tier: plan.tier,
         trial_ends_at: trialEndsAt,
+        country: countryCode,
+        locale: orgLocale,
+        currency: orgCurrency,
+        timezone: orgTimezone,
       })
       .select()
       .single();
@@ -121,6 +139,7 @@ export async function POST(req: Request) {
         location: d.location || null,
         status: 'active',
         organization_id: org.id,
+        plan_tier: plan.tier,
         approved_at: now,
       })
       .select()
@@ -141,6 +160,7 @@ export async function POST(req: Request) {
         is_active: true,
         default_branch_id: branch.id,
         failed_login_attempts: 0,
+        language,
       })
       .select()
       .single();
@@ -171,7 +191,7 @@ export async function POST(req: Request) {
       receipt_header: `${d.business_name}\nThank you for your purchase!`,
       receipt_footer: `For inquiries: ${d.owner_phone}`,
       default_tax_rate: 18,
-      default_currency: 'UGX',
+      default_currency: orgCurrency,
       low_stock_threshold: 10,
       expiry_warning_days: 90,
     });
@@ -191,6 +211,7 @@ export async function POST(req: Request) {
         owner_email: email,
         organization_id: org.id,
         plan: 'trial',
+        plan_tier: plan.tier,
         trial_ends_at: trialEndsAt,
       },
       branch_id: null,
@@ -204,6 +225,9 @@ export async function POST(req: Request) {
           organization_id: org.id,
           status: 'active',
           plan: 'trial',
+          plan_tier: plan.tier,
+          plan_name: plan.name,
+          plan_price: plan.price,
           trial_ends_at: trialEndsAt,
           trial_days: trialDays,
           email,

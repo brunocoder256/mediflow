@@ -5,6 +5,10 @@ import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { registrationSchema, type RegistrationInput } from "@/lib/validations/auth";
+import { PLANS, getPlan, formatPlanPrice } from "@/lib/plans";
+import { COUNTRIES } from "@/lib/regions";
+import { CountryFlag } from "@/components/ui/country-flag";
+import { availableLanguages } from "@/lib/i18n/config";
 import { createBrowserClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,13 +16,13 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Toaster } from "@/components/ui/toast";
 import { Eye, EyeOff } from "lucide-react";
 
 type Created = {
   reference: string;
   trial_ends_at: string;
   trial_days: number;
+  plan_tier: string;
 };
 
 export default function SignupPage() {
@@ -31,11 +35,15 @@ export default function SignupPage() {
   const {
     register,
     handleSubmit,
+    watch,
     formState: { errors },
   } = useForm<RegistrationInput>({
     resolver: zodResolver(registrationSchema),
     mode: "onBlur",
+    defaultValues: { plan_tier: "starter" },
   });
+
+  const selectedPlan = watch("plan_tier") ?? "starter";
 
   async function onSubmit(data: RegistrationInput) {
     setIsLoading(true);
@@ -55,7 +63,12 @@ export default function SignupPage() {
         return;
       }
       const reg = j.registration;
-      setCreated({ reference: reg.reference, trial_ends_at: reg.trial_ends_at, trial_days: reg.trial_days ?? 30 });
+      setCreated({
+        reference: reg.reference,
+        trial_ends_at: reg.trial_ends_at,
+        trial_days: reg.trial_days ?? 30,
+        plan_tier: reg.plan_tier ?? data.plan_tier,
+      });
 
       // Sign the owner in immediately so they land straight on their dashboard.
       const supabase = createBrowserClient();
@@ -83,7 +96,6 @@ export default function SignupPage() {
   if (created) {
     return (
       <>
-        <Toaster />
         <div className="space-y-4">
           <Card>
             <CardHeader className="text-center">
@@ -110,8 +122,12 @@ export default function SignupPage() {
                 </div>
               </div>
               <p className="text-sm text-muted-foreground">
-                After the free trial you&apos;ll complete your <span className="font-semibold">UGX 20,000</span> monthly payment
-                and a MediFlow IQ administrator will activate your account permanently.
+                After the free trial you&apos;ll complete your{" "}
+                <span className="font-semibold">
+                  {formatPlanPrice(getPlan(created.plan_tier).price)} / month
+                </span>{" "}
+                <span className="font-semibold">{getPlan(created.plan_tier).name}</span> payment and a MediFlow IQ
+                administrator will activate your account permanently.
               </p>
               <Button onClick={() => window.location.assign("/dashboard")}>Go to Dashboard</Button>
             </CardContent>
@@ -123,7 +139,6 @@ export default function SignupPage() {
 
   return (
     <>
-      <Toaster />
       <Card>
         <CardHeader className="text-center">
           <CardTitle className="text-2xl">Create your MediFlow IQ account</CardTitle>
@@ -157,6 +172,54 @@ export default function SignupPage() {
                 <option value="wholesale">Wholesale / Distributor</option>
                 <option value="">Other</option>
               </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Choose your plan</Label>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {PLANS.map((plan) => {
+                  const active = selectedPlan === plan.tier;
+                  return (
+                    <label
+                      key={plan.tier}
+                      className={`relative cursor-pointer rounded-lg border p-3 text-left transition-colors ${
+                        active
+                          ? "border-[var(--primary)] bg-[var(--primary)]/5 ring-1 ring-[var(--primary)]"
+                          : "border-input hover:border-[var(--primary)]/50"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        value={plan.tier}
+                        disabled={isLoading}
+                        className="sr-only"
+                        {...register("plan_tier")}
+                      />
+                      <span className="flex items-center justify-between">
+                        <span className="text-sm font-semibold">{plan.name}</span>
+                        {plan.recommended && (
+                          <span className="rounded-full bg-teal-100 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 dark:bg-teal-900/40 dark:text-teal-300">
+                            Popular
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-0.5 block text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                        {plan.audience.replace(/^For /, "")}
+                      </span>
+                      <span className="mt-1 block text-sm font-bold text-[var(--primary)]">
+                        {formatPlanPrice(plan.price)}
+                        <span className="text-xs font-normal text-muted-foreground"> / month</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              {errors.plan_tier && (
+                <p className="text-sm text-[var(--destructive)]">{errors.plan_tier.message}</p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                Pick the plan that matches your business — you can change it later.
+              </p>
             </div>
 
             <div className="space-y-2">
@@ -216,6 +279,39 @@ export default function SignupPage() {
                 disabled={isLoading}
                 {...register("location")}
               />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="country" className="flex items-center gap-2">
+                  Country / Region
+                  <CountryFlag code={watch("country")} className="h-4 w-6 rounded-[3px] shadow-sm ring-1 ring-black/10" />
+                </Label>
+                <Select id="country" disabled={isLoading} defaultValue="UG" {...register("country")}>
+                  {COUNTRIES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.name}
+                    </option>
+                  ))}
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  Suggests your currency, time zone and formats.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="language">Interface language</Label>
+                <Select id="language" disabled={isLoading} defaultValue="en" {...register("language")}>
+                  {availableLanguages().map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.nativeName}
+                    </option>
+                  ))}
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  You can change this any time in Settings.
+                </p>
+              </div>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">

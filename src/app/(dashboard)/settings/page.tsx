@@ -10,14 +10,24 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { PageHeader } from "@/components/ui/page-header";
 import { PushNotificationsCard } from "@/components/push-notifications-card";
-import { Building2, MapPin, Receipt, Save, Plus, Pencil, Trash2, Power, ChevronDown, ChevronUp, Settings2, KeyRound, ShieldCheck } from "lucide-react";
+import { Building2, MapPin, Receipt, Save, Plus, Pencil, Trash2, Power, ChevronDown, ChevronUp, Settings2, KeyRound, ShieldCheck, Globe, ShoppingCart, Lock } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useCallback, useEffect, useState } from "react";
+import { COUNTRIES, getCountry } from "@/lib/regions";
+import { CountryFlag } from "@/components/ui/country-flag";
+import { usePreferences } from "@/hooks/preferences-context";
+import { DATE_FORMAT_OPTIONS, NUMBER_FORMAT_OPTIONS } from "@/lib/format";
+import { TIMEZONE_OPTIONS } from "@/lib/preferences";
+import { availableLanguages } from "@/lib/i18n/config";
 import {
   hasPasscode,
   setPasscode,
   clearPasscode,
 } from "@/lib/passcode";
+import { cachedFetch } from "@/lib/offline/cached-fetch";
+import { queueSettingsUpdate, queueBranchSave } from "@/lib/offline/sync";
+import { useOnlineStatus } from "@/hooks/use-online-status";
+import { CHECKOUT_WORKFLOWS, CHECKOUT_WORKFLOW_LABELS, normalizeCheckoutWorkflow, planAllowsSeparateCheckout, DEFAULT_CHECKOUT_WORKFLOW } from "@/lib/checkout-workflow";
 
 type Branch = { id: string; name: string; code: string; phone?: string | null; address?: string | null; is_active: boolean };
 
@@ -26,7 +36,11 @@ export default function SettingsPage(){
   const [data,setData]=useState<any>(null);
   const [saving,setSaving]=useState(false);
   const [canManageBranches,setCanManageBranches]=useState(false);
+  const [canManageOrg,setCanManageOrg]=useState(false);
   const { toast }=useToast();
+  const { isOnline }=useOnlineStatus();
+  const { preferences, updatePreferences, refresh: refreshRegion }=usePreferences();
+  const [prefForm,setPrefForm]=useState({language:"en",timezone:"",date_format:"",number_format:""});
 
   // Offline passcode management
   const [passcodeConfigured,setPasscodeConfigured]=useState(false);
@@ -44,24 +58,48 @@ export default function SettingsPage(){
 
   const fetchData=useCallback(async()=>{
     setLoading(true);
-    const r=await fetch("/api/settings");
-    const j=await r.json();
-    if(!r.ok) toast({title:"Failed to load settings", description: j.error, variant:"error"});
-    else setData(j);
+    try{
+      const j=await cachedFetch<any>("/api/settings");
+      setData(j);
+    }catch{
+      toast({title:"Failed to load settings", description:"You're offline and no cached settings are available.", variant:"error"});
+    }
     setLoading(false);
   },[toast]);
 
   const fetchCapabilities=useCallback(async()=>{
     try{
-      const r=await fetch("/api/me");
-      const j=await r.json();
+      const j=await cachedFetch<{permissions?:string[]}>("/api/me");
       if(Array.isArray(j.permissions) && j.permissions.includes("settings.manage_branches")) setCanManageBranches(true);
+      if(Array.isArray(j.permissions) && (j.permissions.includes("settings.manage") || j.permissions.includes("users.manage"))) setCanManageOrg(true);
     }catch{/* non-blocking */}
   },[]);
 
   useEffect(()=>{ fetchData(); fetchCapabilities(); },[fetchData,fetchCapabilities]);
 
   useEffect(()=>{ setPasscodeConfigured(hasPasscode()); },[]);
+
+  useEffect(()=>{
+    setPrefForm({
+      language: preferences.language || "en",
+      timezone: preferences.timezone ?? "",
+      date_format: preferences.date_format ?? "",
+      number_format: preferences.number_format ?? "",
+    });
+  },[preferences]);
+
+  const savePreferences=async()=>{
+    setSaving(true);
+    const ok=await updatePreferences({
+      language: prefForm.language,
+      timezone: prefForm.timezone || null,
+      date_format: prefForm.date_format || null,
+      number_format: prefForm.number_format || null,
+    });
+    setSaving(false);
+    if(ok) toast({title:"Preferences saved", description:"Your personal display settings were updated."});
+    else toast({title:"Couldn't save preferences", description:"Your changes apply on this device and will retry when online.", variant:"error"});
+  };
 
   const savePasscode=async()=>{
     if(passcodeMode==="remove"){
@@ -98,17 +136,52 @@ export default function SettingsPage(){
 
   const saveOrg=async()=>{
     setSaving(true);
-    const r=await fetch("/api/settings",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({organization: data.organization})});
-    const j=await r.json();
-    if(!r.ok) toast({title:"Save failed", description: j.error, variant:"error"}); else toast({title:"Saved"});
-    setSaving(false);
+    try{
+      if(!isOnline){
+        await queueSettingsUpdate({organization: data.organization});
+        toast({title:"Saved offline", description:"Will sync to the server when back online."});
+        void refreshRegion();
+        return;
+      }
+      const r=await fetch("/api/settings",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({organization: data.organization})});
+      const j=await r.json();
+      if(!r.ok) toast({title:"Save failed", description: j.error, variant:"error"});
+      else { toast({title:"Saved"}); void refreshRegion(); }
+    }catch{ /* handled by isOnline guard */ }finally{ setSaving(false); }
   };
   const saveOrgSettings=async()=>{
     setSaving(true);
-    const r=await fetch("/api/settings",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({organization_settings: data.organization_settings})});
-    const j=await r.json();
-    if(!r.ok) toast({title:"Save failed", description: j.error, variant:"error"}); else toast({title:"Receipt & tax saved"});
-    setSaving(false);
+    try{
+      if(!isOnline){
+        await queueSettingsUpdate({organization_settings: data.organization_settings});
+        toast({title:"Receipt & tax saved offline", description:"Will sync when back online."});
+        return;
+      }
+      const r=await fetch("/api/settings",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({organization_settings: data.organization_settings})});
+      const j=await r.json();
+      if(!r.ok){ toast({title:"Save failed", description: j.error, variant:"error"}); } else toast({title:"Receipt & tax saved"});
+    }finally{ setSaving(false); }
+  };
+
+  const saveCheckoutWorkflow=async()=>{
+    const workflow=normalizeCheckoutWorkflow(data?.organization_settings?.checkout_workflow);
+    if(!planAllowsSeparateCheckout(data?.organization?.plan_tier) && workflow!==DEFAULT_CHECKOUT_WORKFLOW){
+      toast({title:"Plan upgrade required", description:"Separate salesperson/cashier checkout is available on the Pharmacy and Enterprise plans only.", variant:"error"});
+      return;
+    }
+    setSaving(true);
+    const body={organization_settings:{ checkout_workflow: workflow }};
+    try{
+      if(!isOnline){
+        await queueSettingsUpdate(body as any);
+        toast({title:"Checkout workflow saved offline", description:"Will sync when back online."});
+        return;
+      }
+      const r=await fetch("/api/settings",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+      const j=await r.json();
+      if(!r.ok){ toast({title:"Save failed", description: j.error, variant:"error"}); return; }
+      toast({title:"Checkout workflow saved"});
+    }finally{ setSaving(false); }
   };
 
   const openAdd=()=>{ setBForm({name:"",code:"",phone:"",address:"",is_active:true}); setBranchDlg({open:true,editing:null}); };
@@ -118,16 +191,28 @@ export default function SettingsPage(){
     setSaving(true);
     const editing=branchDlg.editing;
     const body=editing ? { id: editing.id, ...bForm } : { ...bForm };
-    const r=await fetch("/api/branches",{method: editing?"PATCH":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-    const j=await r.json();
-    setSaving(false);
-    if(!r.ok){ toast({title: editing?"Update failed":"Create failed", description: j.error, variant:"error"}); return; }
-    toast({title: editing?"Branch updated":"Branch created"});
-    setBranchDlg({open:false,editing:null});
-    fetchData();
+    try{
+      if(!isOnline){
+        await queueBranchSave(body, editing?"update":"create");
+        toast({title: editing?"Branch update queued":"Branch created offline", description:"Will sync when back online."});
+        setBranchDlg({open:false,editing:null});
+        return;
+      }
+      const r=await fetch("/api/branches",{method: editing?"PATCH":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+      const j=await r.json();
+      if(!r.ok){ toast({title: editing?"Update failed":"Create failed", description: j.error, variant:"error"}); return; }
+      toast({title: editing?"Branch updated":"Branch created"});
+      setBranchDlg({open:false,editing:null});
+      fetchData();
+    }finally{ setSaving(false); }
   };
 
   const toggleActive=async(b:Branch)=>{
+    if(!isOnline){
+      await queueBranchSave({id:b.id,is_active:!b.is_active},"update");
+      toast({title: `Branch ${b.is_active ? "deactivation" : "activation"} queued offline`});
+      return;
+    }
     const r=await fetch("/api/branches",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:b.id,is_active:!b.is_active})});
     const j=await r.json();
     if(!r.ok){ toast({title:"Update failed", description: j.error, variant:"error"}); return; }
@@ -137,6 +222,11 @@ export default function SettingsPage(){
 
   const deleteBranch=async(b:Branch)=>{
     if(!confirm(`Delete branch "${b.name}"? Branches with assigned users cannot be deleted.`)) return;
+    if(!isOnline){
+      await queueBranchSave({id:b.id},"delete");
+      toast({title:"Branch deletion queued offline"});
+      return;
+    }
     const r=await fetch(`/api/branches?id=${b.id}`,{method:"DELETE"});
     const j=await r.json();
     if(!r.ok){ toast({title:"Delete failed", description: j.error, variant:"error"}); return; }
@@ -147,13 +237,20 @@ export default function SettingsPage(){
   const saveBranchSettings=async(b:Branch)=>{
     const s=bsForm[b.id]; if(!s) return;
     setSaving(true);
-    const r=await fetch("/api/settings",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({branch_settings:[{branch_id:b.id,...s}]})});
-    const j=await r.json();
-    setSaving(false);
-    if(!r.ok){ toast({title:"Save failed", description: j.error, variant:"error"}); return; }
-    toast({title:`Settings saved for ${b.name}`});
-    setExpanded(null);
-    fetchData();
+    try{
+      if(!isOnline){
+        await queueSettingsUpdate({branch_settings:[{branch_id:b.id,...s}]});
+        toast({title:`Settings queued for ${b.name}`});
+        setExpanded(null);
+        return;
+      }
+      const r=await fetch("/api/settings",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({branch_settings:[{branch_id:b.id,...s}]})});
+      const j=await r.json();
+      if(!r.ok){ toast({title:"Save failed", description: j.error, variant:"error"}); return; }
+      toast({title:`Settings saved for ${b.name}`});
+      setExpanded(null);
+      fetchData();
+    }finally{ setSaving(false); }
   };
 
   const toggleExpand=(b:Branch)=>{
@@ -166,6 +263,18 @@ export default function SettingsPage(){
   if(loading) return <div className="space-y-6">{[...Array(3)].map((_,i)=><Card key={i}><CardHeader><Skeleton className="h-6 w-32"/></CardHeader><CardContent><Skeleton className="h-32 w-full"/></CardContent></Card>)}</div>;
 
   const branches:Branch[] = Array.isArray(data?.branches) ? data.branches : [];
+
+  const selectedRegion = getCountry(data?.organization?.country);
+  const canApplySuggestions = Boolean(
+    selectedRegion &&
+    ((data?.organization?.currency && data.organization.currency !== selectedRegion.currency) ||
+      (data?.organization?.timezone && data.organization.timezone !== selectedRegion.timezone))
+  );
+  const applySuggestions = () => {
+    if(!selectedRegion) return;
+    setData((d:any)=>({...d, organization:{...d.organization, currency:selectedRegion.currency, timezone:selectedRegion.timezone}}));
+    toast({title:"Suggested defaults applied", description:"Review and save to persist."});
+  };
 
   return (
     <div className="space-y-6">
@@ -183,15 +292,90 @@ export default function SettingsPage(){
             <div className="space-y-2"><label className="text-sm font-medium">Phone</label><Input value={data?.organization?.phone ?? ""} onChange={e=>setData((d:any)=>({...d, organization:{...d.organization, phone:e.target.value}}))}/></div>
           </div>
           <div className="space-y-2"><label className="text-sm font-medium">Address</label><Input value={data?.organization?.address ?? ""} onChange={e=>setData((d:any)=>({...d, organization:{...d.organization, address:e.target.value}}))}/></div>
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-2"><label className="text-sm font-medium">Currency</label><Input value={data?.organization?.currency ?? "UGX"} onChange={e=>setData((d:any)=>({...d, organization:{...d.organization, currency:e.target.value}}))}/></div>
-            <div className="space-y-2"><label className="text-sm font-medium">Timezone</label><Input value={data?.organization?.timezone ?? "Africa/Kampala"} onChange={e=>setData((d:any)=>({...d, organization:{...d.organization, timezone:e.target.value}}))}/></div>
+          <div className="space-y-2">
+            <label className="text-sm font-medium flex items-center gap-2">
+              Country / Region
+              <CountryFlag code={data?.organization?.country} className="h-4 w-6 rounded-[3px] shadow-sm ring-1 ring-black/10" />
+            </label>
+            <Select
+              value={data?.organization?.country ?? ""}
+              onChange={e=>setData((d:any)=>({...d, organization:{...d.organization, country:e.target.value}}))}
+            >
+              <option value="">Not set</option>
+              {COUNTRIES.map(c=>(
+                <option key={c.code} value={c.code}>{c.name}</option>
+              ))}
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              Shown as a flag in the topbar. Selecting a country never changes your operating currency or financial records automatically.
+            </p>
+            {selectedRegion && canApplySuggestions && (
+              <p className="text-xs text-muted-foreground">
+                Suggested for {selectedRegion.name}: {selectedRegion.currency} · {selectedRegion.timezone}.{" "}
+                <button type="button" className="text-primary underline" onClick={applySuggestions}>
+                  Apply suggested defaults
+                </button>
+              </p>
+            )}
           </div>
+          <div className="grid gap-4 md:grid-cols-3">
+            <div className="space-y-2"><label className="text-sm font-medium">Currency</label><Input value={data?.organization?.currency ?? "UGX"} disabled={!canManageOrg} onChange={e=>setData((d:any)=>({...d, organization:{...d.organization, currency:e.target.value}}))}/></div>
+            <div className="space-y-2"><label className="text-sm font-medium">Timezone</label><Input value={data?.organization?.timezone ?? "Africa/Kampala"} onChange={e=>setData((d:any)=>({...d, organization:{...d.organization, timezone:e.target.value}}))}/></div>
+            <div className="space-y-2"><label className="text-sm font-medium">Business locale</label><Input value={data?.organization?.locale ?? ""} placeholder="en-UG" onChange={e=>setData((d:any)=>({...d, organization:{...d.organization, locale:e.target.value}}))}/></div>
+          </div>
+          <p className="text-xs text-muted-foreground">Operating currency is used for all financial records and is never converted automatically. {canManageOrg ? "As an administrator you can change it." : "Only an organization administrator can change it."}</p>
           <Button onClick={saveOrg} disabled={saving}><Save className="h-4 w-4 mr-2"/>{saving?"Saving...":"Save Organization"}</Button>
         </CardContent>
       </Card>
 
       <PushNotificationsCard />
+
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10"><Globe className="h-5 w-5 text-primary"/></div>
+            <div>
+              <CardTitle>Language &amp; regional preferences</CardTitle>
+              <CardDescription>Personal display preferences — these never change your organization&apos;s currency or financial records.</CardDescription>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <label className="text-sm font-medium">Interface language</label>
+              <Select value={prefForm.language} onChange={e=>setPrefForm(f=>({...f,language:e.target.value}))}>
+                {availableLanguages().map(l=>(<option key={l.code} value={l.code}>{l.nativeName}{l.name!==l.nativeName?` (${l.name})`:""}</option>))}
+              </Select>
+              <p className="text-xs text-muted-foreground">Additional languages are added as accurate translations become available; missing text falls back to English.</p>
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium">Time zone</label>
+              <Select value={prefForm.timezone} onChange={e=>setPrefForm(f=>({...f,timezone:e.target.value}))}>
+                {TIMEZONE_OPTIONS.map(o=>(<option key={o.value||"default"} value={o.value}>{o.label}</option>))}
+              </Select>
+            </div>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <label className="text-sm font-medium">Date format</label>
+              <Select value={prefForm.date_format} onChange={e=>setPrefForm(f=>({...f,date_format:e.target.value}))}>
+                <option value="">Use language default</option>
+                {DATE_FORMAT_OPTIONS.map(o=>(<option key={o.id} value={o.id}>{o.label} ({o.sample})</option>))}
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium">Number format</label>
+              <Select value={prefForm.number_format} onChange={e=>setPrefForm(f=>({...f,number_format:e.target.value}))}>
+                <option value="">Use language default</option>
+                {NUMBER_FORMAT_OPTIONS.map(o=>(<option key={o.id} value={o.id}>{o.label}</option>))}
+              </Select>
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground">Personal preferences apply only to your account and work offline.</p>
+          <Button onClick={savePreferences} disabled={saving}><Save className="h-4 w-4 mr-2"/>{saving?"Saving...":"Save preferences"}</Button>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -220,6 +404,35 @@ export default function SettingsPage(){
           </div>
           <p className="text-xs text-muted-foreground">Fiscal/EFRIS information pending integration — placeholders only.</p>
           <Button onClick={saveOrgSettings} disabled={saving}><Save className="h-4 w-4 mr-2"/>Save Receipt & Tax</Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10"><ShoppingCart className="h-5 w-5 text-primary"/></div><div><CardTitle>Sales &amp; POS</CardTitle><CardDescription>How sales are completed at the point of sale</CardDescription></div></div></CardHeader>
+        <CardContent className="space-y-4">
+          {planAllowsSeparateCheckout(data?.organization?.plan_tier) ? (
+            <>
+              <div className="space-y-2">
+                <label className="text-sm font-medium">Checkout workflow</label>
+                <Select
+                  value={normalizeCheckoutWorkflow(data?.organization_settings?.checkout_workflow)}
+                  onChange={e=>setData((d:any)=>({...d, organization_settings:{...d.organization_settings, checkout_workflow:e.target.value}}))}
+                >
+                  {CHECKOUT_WORKFLOWS.map(w=>(<option key={w} value={w}>{CHECKOUT_WORKFLOW_LABELS[w].name}</option>))}
+                </Select>
+                <p className="text-xs text-muted-foreground">{CHECKOUT_WORKFLOW_LABELS[normalizeCheckoutWorkflow(data?.organization_settings?.checkout_workflow)].description}</p>
+              </div>
+              <Button onClick={saveCheckoutWorkflow} disabled={saving}><Save className="h-4 w-4 mr-2"/>Save Checkout Workflow</Button>
+            </>
+          ) : (
+            <div className="flex items-start gap-2 rounded-md border bg-muted/40 p-3 text-sm">
+              <Lock className="h-4 w-4 mt-0.5 shrink-0 text-muted-foreground"/>
+              <div>
+                <p className="font-medium">Single-Person POS (current plan)</p>
+                <p className="text-muted-foreground">Separate salesperson &amp; cashier checkout — with payment hand-off and optional handover confirmation — is available on the Pharmacy and Enterprise plans.</p>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 

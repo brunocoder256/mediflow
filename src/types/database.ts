@@ -13,7 +13,7 @@
 export type MovementType = 'PURCHASE' | 'SALE' | 'SALE_RETURN' | 'PURCHASE_RETURN' | 'ADJUSTMENT_IN' | 'ADJUSTMENT_OUT' | 'TRANSFER_IN' | 'TRANSFER_OUT' | 'OPENING_BALANCE' | 'EXPIRED' | 'DAMAGED';
 
 /** Subscription tier of an organization. */
-export type PlanTier = 'drugshop' | 'pharmacy';
+export type PlanTier = 'starter' | 'pro' | 'enterprise';
 
 /** Current state of a sale. */
 export type SaleStatus = 'COMPLETED' | 'HELD' | 'VOIDED' | 'REFUNDED' | 'PARTIALLY_REFUNDED';
@@ -107,6 +107,8 @@ export interface Organization {
   logo_url: string | null;
   currency: string;
   timezone: string | null;
+  country: string | null;
+  locale: string | null;
   status: string;
   plan: string;
   plan_tier: PlanTier;
@@ -163,6 +165,10 @@ export interface Profile {
   is_active: boolean;
   status?: 'invited' | 'active' | 'inactive' | 'suspended' | 'locked' | 'pending_invitation';
   default_branch_id?: string | null;
+  language?: string | null;
+  timezone?: string | null;
+  date_format?: string | null;
+  number_format?: string | null;
   failed_login_attempts?: number;
   locked_until?: string | null;
   invitation_sent_at?: string | null;
@@ -1057,6 +1063,7 @@ export interface SupplierPayment {
 
 export interface Disposal {
     id: string;
+    operation_id: string | null;
     organization_id: string;
     branch_id: string;
     type: DisposalType;

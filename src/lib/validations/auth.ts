@@ -55,6 +55,8 @@ export const resetPasswordSchema = z
     }
   });
 
+export const planTierSchema = z.enum(["starter", "pro", "enterprise"]);
+
 export const registrationSchema = z
   .object({
     business_name: z
@@ -62,6 +64,7 @@ export const registrationSchema = z
       .min(2, "Business name is required")
       .max(200, "Business name is too long"),
     business_type: z.string().max(80, "Business type is too long").optional().or(z.literal("")),
+    plan_tier: planTierSchema,
     owner_full_name: z
       .string()
       .min(2, "Owner full name is required")
@@ -72,6 +75,8 @@ export const registrationSchema = z
       .min(7, "Phone number is required")
       .max(30, "Phone number is too long"),
     location: z.string().max(200, "Location is too long").optional().or(z.literal("")),
+    country: z.string().max(2, "Use a 2-letter country code").optional().or(z.literal("")),
+    language: z.string().max(5, "Invalid language").optional().or(z.literal("")),
     password: z
       .string()
       .min(8, "Password must be at least 8 characters")

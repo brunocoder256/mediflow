@@ -1,3 +1,4 @@
+import { getPlan } from '@/lib/plans';
 import type { PlanTier } from '@/types/database';
 
 export type PendingPlanUpgrade = {
@@ -13,7 +14,7 @@ export type TrialGate = {
   organization_name: string | null;
   status: string;
   plan: string;
-  plan_tier: PlanTier;
+  plan_tier: string;
   blocked: boolean;
   reason: string | null;
   trial_ends_at: string | null;
@@ -22,11 +23,13 @@ export type TrialGate = {
   trial_days: number;
   contact_phone_1: string;
   contact_phone_2: string;
-  pending_upgrade: PendingPlanUpgrade | null;
+  pending_upgrade?: PendingPlanUpgrade | null;
 };
 
 export function planTierLabel(tier: PlanTier | string | null | undefined): string {
-  return tier === 'pharmacy' ? 'Pharmacy' : 'Drug Shop';
+  if (tier === 'drugshop') return getPlan('starter').name;
+  if (tier === 'pharmacy') return getPlan('pro').name;
+  return getPlan(tier).name;
 }
 
 export function isTrialActive(gate: TrialGate | null): boolean {
@@ -69,6 +72,26 @@ export function daysLeftInTrial(gate: TrialGate | null): number {
 export function daysLeftInAccess(gate: TrialGate | null): number {
   if (!gate?.access_ends_at || gate.blocked) return 0;
   return calendarDaysLeft(gate.access_ends_at);
+}
+
+/** Average days per calendar month — matches the super-admin end-date preview math. */
+export const AVG_MONTH_DAYS = 30.4375;
+
+/**
+ * Paid cycles still remaining, derived from the live countdown instead of the
+ * static `paid_cycles` column (which is only ever incremented when the
+ * super-admin credits cycles and is never decremented as time elapses).
+ *
+ * Each cycle is one paid month, so cycles left = whole months left in
+ * `access_ends_at`, rounding up so the final partial cycle still counts as 1
+ * until access actually ends — and capped at what was actually credited.
+ */
+export function cyclesLeftInAccess(gate: TrialGate | null): number {
+  if (!gate || !isPaidActive(gate)) return 0;
+  const days = daysLeftInAccess(gate);
+  if (days <= 0) return 0;
+  const computed = Math.ceil(days / AVG_MONTH_DAYS);
+  return Math.max(0, Math.min(gate.paid_cycles ?? 0, computed));
 }
 
 // ---------------------------------------------------------------------------

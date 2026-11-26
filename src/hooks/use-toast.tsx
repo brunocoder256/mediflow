@@ -2,12 +2,19 @@
 
 import * as React from 'react';
 
+export interface ToastActionButton {
+  label: string;
+  onClick: () => void;
+}
+
 export interface Toast {
   id: string;
   title?: string;
   description?: string;
   variant?: 'default' | 'success' | 'error' | 'warning';
+  // 0 (or negative) keeps the toast on screen until dismissed — useful with an action.
   duration?: number;
+  action?: ToastActionButton;
 }
 
 interface ToastState {
@@ -34,13 +41,13 @@ function toastReducer(state: ToastState, action: ToastAction): ToastState {
 
 interface ToastContextValue {
   toasts: Toast[];
-  toast: (props: Omit<Toast, 'id'>) => void;
+  toast: (props: Omit<Toast, 'id'>) => string;
   dismiss: (id: string) => void;
 }
 
 const ToastContext = React.createContext<ToastContextValue>({
   toasts: [],
-  toast: () => {},
+  toast: () => '',
   dismiss: () => {},
 });
 
@@ -48,6 +55,24 @@ let idCounter = 0;
 
 function generateId(): string {
   return `toast-${++idCounter}-${Date.now()}`;
+}
+
+function classifyAlert(message: string): { title: string; variant: Toast['variant'] } {
+  const text = message.trim();
+  const lower = text.toLowerCase();
+
+  if (!text) return { title: 'Something needs your attention', variant: 'error' };
+  if (/^(offline|queued|pending)\b/.test(lower)) return { title: 'Heads up', variant: 'warning' };
+  if (/(fail|error|invalid|required|unauthori[sz]ed|forbidden|cannot|can't|could not|unable|not found|missing|denied|rejected|expired|too large|not allowed|no branch)/.test(lower)) {
+    return { title: 'Something needs your attention', variant: 'error' };
+  }
+  if (/(queued|pending|approval|variance|already|limit|warning|review|attention)/.test(lower)) {
+    return { title: 'Heads up', variant: 'warning' };
+  }
+  if (/(success|saved|created|recorded|updated|deleted|imported|synced|welcome|approved|paid|completed|duplicated|found|done)/.test(lower)) {
+    return { title: 'All set', variant: 'success' };
+  }
+  return { title: 'Notice', variant: 'default' };
 }
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
@@ -62,10 +87,24 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       const id = generateId();
       const duration = props.duration ?? 5000;
       dispatch({ type: 'ADD', toast: { ...props, id } });
-      setTimeout(() => dismiss(id), duration);
+      if (duration > 0) setTimeout(() => dismiss(id), duration);
+      return id;
     },
     [dismiss]
   );
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const originalAlert = window.alert;
+    window.alert = (message?: unknown) => {
+      const description = typeof message === 'string' ? message : String(message ?? '');
+      const { title, variant } = classifyAlert(description);
+      toast({ title, description: description || undefined, variant, duration: variant === 'error' ? 8000 : 5000 });
+    };
+    return () => {
+      window.alert = originalAlert;
+    };
+  }, [toast]);
 
   return (
     <ToastContext.Provider value={{ toasts: state.toasts, toast, dismiss }}>
