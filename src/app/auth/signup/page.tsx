@@ -55,7 +55,7 @@ export default function SignupPage() {
         return;
       }
       const reg = j.registration;
-      setCreated({ reference: reg.reference, trial_ends_at: reg.trial_ends_at, trial_days: reg.trial_days ?? 3 });
+      setCreated({ reference: reg.reference, trial_ends_at: reg.trial_ends_at, trial_days: reg.trial_days ?? 30 });
 
       // Sign the owner in immediately so they land straight on their dashboard.
       const supabase = createBrowserClient();
@@ -64,7 +64,7 @@ export default function SignupPage() {
         password: data.password,
       });
       if (!signInErr) {
-        toast({ title: "Welcome to MediFlow IQ!", description: "Your 3-day free trial has started.", variant: "success" });
+        toast({ title: "Welcome to MediFlow IQ!", description: "Your 30-day free trial has started.", variant: "success" });
         setTimeout(() => window.location.assign("/dashboard"), 1200);
       } else {
         toast({ title: "Account created!", description: "Sign in with your new password to continue.", variant: "success" });
@@ -128,7 +128,7 @@ export default function SignupPage() {
         <CardHeader className="text-center">
           <CardTitle className="text-2xl">Create your MediFlow IQ account</CardTitle>
           <CardDescription>
-            Get started with a <span className="font-semibold">3-day free trial</span> — no payment needed today.
+            Get started with a <span className="font-semibold">30-day free trial</span> — no payment needed today.
           </CardDescription>
         </CardHeader>
         <CardContent>

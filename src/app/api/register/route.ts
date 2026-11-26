@@ -7,7 +7,7 @@ import { sanitizeError } from '@/lib/security';
 const PLATFORM_ORG = 'f0eebc99-9c0b-4ef8-bb6d-6bb9bd380a00';
 
 /**
- * Public: instantly create a MediFlow account with a 3-day free trial.
+ * Public: instantly create a MediFlow account with a 30-day free trial.
  * Creates the auth user (with the owner's own password), organization, branch,
  * owner role + profile, and a registration row so the Super Admin can see the
  * account is on trial and approve/suspend it later. The client signs the new
@@ -60,8 +60,8 @@ export async function POST(req: Request) {
       throw new Error(msg);
     };
 
-    // Trial defaults from platform settings (3-day free trial for new accounts).
-    let trialDays = 3;
+    // Trial defaults from platform settings (30-day free trial for new accounts).
+    let trialDays = 30;
     try {
       const { data: ps } = await admin.from('platform_settings').select('trial_days').eq('id', 1).maybeSingle();
       if (ps?.trial_days) trialDays = ps.trial_days;
@@ -86,6 +86,7 @@ export async function POST(req: Request) {
         address: d.location || null,
         status: 'active',
         plan: 'trial',
+        plan_tier: 'drugshop',
         trial_ends_at: trialEndsAt,
       })
       .select()

@@ -1,10 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createBrowserClient } from "@/lib/supabase/client";
 import { performLogout } from "@/lib/logout";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,6 +22,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useToast } from "@/hooks/use-toast";
+import { cacheGate, planTierLabel, type TrialGate } from "@/lib/trial-utils";
 import { ThemeToggle } from "./theme-toggle";
 import { NotificationsMenu } from "./notifications-menu";
 import { HelpMenu } from "./help-menu";
@@ -28,6 +39,8 @@ import {
   WifiOff,
   ChevronsUpDown,
   LogOut,
+  Sparkles,
+  ArrowUpRight,
 } from "lucide-react";
 
 interface TopbarProps {
@@ -42,10 +55,62 @@ export function Topbar({ onMenuClick, title, children }: TopbarProps) {
     email: "",
     avatar: "",
   });
+  const { toast } = useToast();
   const { isOnline, wasOffline } = useOnlineStatus();
   const { branches, currentBranchId, defaultBranchId, setCurrentBranch } = useBranch();
+  const [gate, setGate] = useState<TrialGate | null>(null);
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [upgradeNote, setUpgradeNote] = useState("");
+  const [upgradeBusy, setUpgradeBusy] = useState(false);
 
   const currentBranch = branches.find((b) => b.id === currentBranchId) ?? null;
+  const planTier = gate?.plan_tier ?? "drugshop";
+
+  const loadGate = useCallback(async () => {
+    try {
+      const res = await fetch("/api/trial", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && !data.error) {
+        setGate(data);
+        cacheGate(data);
+      }
+    } catch {
+      return;
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadGate();
+  }, [loadGate]);
+
+  const submitUpgrade = async () => {
+    setUpgradeBusy(true);
+    try {
+      const res = await fetch("/api/plan/upgrade", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ note: upgradeNote }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({ title: "Upgrade request failed", description: json.error ?? "Please try again.", variant: "error" });
+        return;
+      }
+      toast({
+        title: "Upgrade requested",
+        description: "Your Pharmacy plan is waiting for confirmation. All your data stays untouched.",
+        variant: "success",
+      });
+      setUpgradeOpen(false);
+      setUpgradeNote("");
+      await loadGate();
+    } catch {
+      toast({ title: "Upgrade request failed", description: "Network error. Please try again.", variant: "error" });
+    } finally {
+      setUpgradeBusy(false);
+    }
+  };
 
   const handleLogout = async () => {
     try {
@@ -71,6 +136,7 @@ export function Topbar({ onMenuClick, title, children }: TopbarProps) {
   }, []);
 
   return (
+    <>
     <header className="flex h-14 items-center border-b bg-card px-4 lg:px-6">
       <div className="flex items-center gap-4">
         <Button
@@ -89,6 +155,40 @@ export function Topbar({ onMenuClick, title, children }: TopbarProps) {
       </div>
 
       <div className="ml-auto flex items-center gap-2">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" className="flex h-9 items-center gap-2" title="Your plan">
+              <Sparkles className="h-4 w-4 text-primary" />
+              <span className="hidden text-sm text-muted-foreground lg:inline">Plan:</span>
+              <span className="text-sm font-medium">{planTierLabel(planTier)}</span>
+              {gate?.pending_upgrade && (
+                <Badge variant="warning" className="px-1.5 py-0 text-[10px]">Pending</Badge>
+              )}
+              <ChevronsUpDown className="h-3.5 w-3.5 text-muted-foreground" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent className="w-64" align="end">
+            <DropdownMenuLabel>Current plan: {planTierLabel(planTier)}</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {planTier === "pharmacy" ? (
+              <div className="px-3 py-2 text-sm text-muted-foreground">You are on the Pharmacy plan.</div>
+            ) : gate?.pending_upgrade ? (
+              <div className="px-3 py-2 text-sm text-muted-foreground">
+                Your Pharmacy upgrade is waiting for confirmation.
+              </div>
+            ) : (
+              <DropdownMenuItem onSelect={() => setUpgradeOpen(true)}>
+                <ArrowUpRight className="mr-2 h-4 w-4" />
+                <span>Upgrade to Pharmacy</span>
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            <div className="px-3 py-2 text-xs text-muted-foreground">
+              Upgrading keeps all branches, products, sales and customers.
+            </div>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
         {/* Branch Selector — only authorized branches */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -191,5 +291,45 @@ export function Topbar({ onMenuClick, title, children }: TopbarProps) {
         </DropdownMenu>
       </div>
     </header>
+
+    <Dialog open={upgradeOpen} onOpenChange={setUpgradeOpen}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Upgrade to the Pharmacy plan</DialogTitle>
+          <DialogDescription>
+            Move from Drug Shop to Pharmacy without losing any data. Your organization, branches, products,
+            sales and customer records stay exactly where they are — only the plan changes.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3 text-sm">
+          <div className="rounded-md bg-muted/40 p-3 text-xs text-muted-foreground">
+            Submit a request and the MediFlow team will confirm it. Your current plan stays active until the
+            upgrade is approved.
+          </div>
+          <div className="space-y-2">
+            <label htmlFor="upgrade-note" className="text-sm font-medium">
+              Note for the team <span className="font-normal text-muted-foreground">(optional)</span>
+            </label>
+            <textarea
+              id="upgrade-note"
+              className="flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              placeholder="e.g. Payment completed — please upgrade my account"
+              maxLength={500}
+              value={upgradeNote}
+              onChange={(e) => setUpgradeNote(e.target.value)}
+            />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setUpgradeOpen(false)} disabled={upgradeBusy}>
+            Cancel
+          </Button>
+          <Button onClick={submitUpgrade} loading={upgradeBusy} loadingLabel="Submitting...">
+            Request Upgrade
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }

@@ -3,6 +3,12 @@
   "buildCommand": "npm run build",
   "installCommand": "npm install",
   "regions": ["fra1"],
+  "crons": [
+    {
+      "path": "/api/push/dispatch",
+      "schedule": "0 8 * * *"
+    }
+  ],
   "headers": [
     {
       "source": "/sw.js",

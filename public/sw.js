@@ -13,7 +13,7 @@
 // Offline fallback: a real, self-contained HTML document (public/offline.html)
 // with an explicit text/html content-type, so browsers never try to download it.
 
-const CACHE_NAME = "mediflow-v4";
+const CACHE_NAME = "mediflow-v5";
 const API_CACHE_NAME = "mediflow-api-v1";
 // Only items that are GUARANTEED to resolve to HTTP 200 during install.
 // /offline.html is a real static file with a proper HTML content-type — never
@@ -53,6 +53,37 @@ self.addEventListener("activate", (event) => {
       .keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== API_CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch (_err) {
+    payload = { body: event.data ? event.data.text() : "" };
+  }
+  const title = payload.title || "MediFlow IQ";
+  const options = {
+    body: payload.body || "",
+    icon: "/icon-192.png",
+    badge: "/icon-32.png",
+    tag: payload.type || "mediflow-notification",
+    data: { url: payload.url || "/dashboard" },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || "/dashboard";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if (client.url.includes(target) && "focus" in client) return client.focus();
+      }
+      return self.clients.openWindow(target);
+    }),
   );
 });
 

@@ -57,7 +57,7 @@ export default function SyncPage(){
   return (
     <div className="space-y-6">
       <PageHeader icon={CloudSync} title="Sync Center" description="ONLINE / OFFLINE / SYNCING / SYNC_ERROR — queue survives offline POS">
-        <div className="flex gap-2"><Button variant="outline" onClick={load}><RefreshCw className="h-4 w-4 mr-2"/>Refresh</Button><Button onClick={handleSync} disabled={syncing || !isOnline}>{syncing ? "Syncing..." : "Sync Now"}</Button></div>
+        <div className="flex gap-2"><Button variant="outline" onClick={load}><RefreshCw className="h-4 w-4 mr-2"/>Refresh</Button><Button onClick={handleSync} disabled={!isOnline} loading={syncing} loadingLabel="Syncing...">Sync Now</Button></div>
       </PageHeader>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -71,7 +71,7 @@ export default function SyncPage(){
         <Card className="border-amber-200 bg-amber-50">
           <CardHeader><CardTitle className="flex items-center gap-2 text-amber-800"><AlertTriangle className="h-5 w-5"/> Conflicts Need Attention</CardTitle><CardDescription className="text-amber-700">Server is authoritative. Failed sales were not created — stock changed while offline, expired batches excluded, or discount exceeded permission.</CardDescription></CardHeader>
           <CardContent className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={handleSync} disabled={!isOnline}>Retry All Pending</Button>
+            <Button variant="outline" size="sm" onClick={handleSync} disabled={!isOnline} loading={syncing} loadingLabel="Retrying...">Retry All Pending</Button>
             <Button variant="ghost" size="sm" onClick={handleClearFailed}>Dismiss All Failed</Button>
             <span className="text-xs text-muted-foreground py-2">Retrying a duplicate operation_id is safe — server returns existing sale (one sale only).</span>
           </CardContent>
@@ -93,7 +93,7 @@ export default function SyncPage(){
               <div className="flex flex-wrap items-center gap-2">
                 {q.status==="pending" ? <Badge variant="warning">Pending</Badge> : q.status==="processing" ? <Badge>Syncing</Badge> : q.status==="failed" ? <Badge variant="destructive">Failed</Badge> : <Badge variant="success">Synced</Badge>}
                 <Button size="sm" variant="outline" onClick={()=>setDetail(q)}>View</Button>
-                {q.status==="failed" && <Button size="sm" variant="outline" onClick={async()=>{ await db.syncQueue.update(q.id, {status:"pending", error:null} as any); handleSync(); }}>Retry safely</Button>}
+                {q.status==="failed" && <Button size="sm" variant="outline" loading={syncing} loadingLabel="Retrying..." onClick={async()=>{ await db.syncQueue.update(q.id, {status:"pending", error:null} as any); handleSync(); }}>Retry safely</Button>}
                 {q.status==="failed" && <Button size="sm" variant="ghost" onClick={()=>handleDismiss(q.id)}>Dismiss</Button>}
               </div>
             </div>
@@ -132,7 +132,7 @@ export default function SyncPage(){
               )}
               <div className="flex gap-2">
                 <Button variant="outline" onClick={()=>setDetail(null)}>Close</Button>
-                {detail.status==='failed' && <Button onClick={async()=>{ await db.syncQueue.update(detail.id, {status:"pending", error:null} as any); setDetail(null); handleSync(); }}><RefreshCw className="h-4 w-4 mr-2"/>Retry</Button>}
+                {detail.status==='failed' && <Button loading={syncing} loadingLabel="Retrying..." onClick={async()=>{ await db.syncQueue.update(detail.id, {status:"pending", error:null} as any); setDetail(null); handleSync(); }}><RefreshCw className="h-4 w-4 mr-2"/>Retry</Button>}
               </div>
             </div>
           )}

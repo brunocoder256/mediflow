@@ -1000,8 +1000,8 @@ function UserDetail({
                 ))}
             </Select>
           </div>
-          <Button onClick={saveAccess} disabled={saving}>
-            {saving ? "Saving..." : "Save access"}
+          <Button onClick={saveAccess} loading={saving} loadingLabel="Saving...">
+            Save access
           </Button>
         </TabsContent>
 
@@ -1059,7 +1059,8 @@ function UserDetail({
               <Button
                 variant="destructive"
                 size="sm"
-                disabled={saving}
+                loading={saving}
+                loadingLabel="Processing..."
                 onClick={async () => {
                   if (!confirm("Deactivate this user?")) return;
                   await onPatch(userId, { status: "inactive" });
@@ -1072,7 +1073,8 @@ function UserDetail({
             ) : (
               <Button
                 size="sm"
-                disabled={saving}
+                loading={saving}
+                loadingLabel="Processing..."
                 onClick={async () => {
                   await onPatch(userId, { status: "active" });
                   onRefresh();
@@ -1082,7 +1084,7 @@ function UserDetail({
               </Button>
             )}
             {detail.status === "locked" && (
-              <Button size="sm" disabled={saving} onClick={() => onPatch(userId, { status: "active", unlock: true })}>
+              <Button size="sm" loading={saving} loadingLabel="Unlocking..." onClick={() => onPatch(userId, { status: "active", unlock: true })}>
                 Unlock
               </Button>
             )}
@@ -1090,7 +1092,8 @@ function UserDetail({
               <Button
                 variant="outline"
                 size="sm"
-                disabled={saving}
+                loading={saving}
+                loadingLabel="Suspending..."
                 onClick={async () => {
                   if (!confirm("Suspend this user?")) return;
                   await onPatch(userId, { status: "suspended", suspended_reason: "Suspended by administrator" });
@@ -1100,7 +1103,7 @@ function UserDetail({
                 Suspend
               </Button>
             )}
-            <Button variant="outline" size="sm" onClick={() => onDeactivate(userId)}>
+            <Button variant="outline" size="sm" loading={saving} loadingLabel="Processing..." onClick={() => onDeactivate(userId)}>
               Soft-deactivate
             </Button>
             <Button variant="outline" size="sm" onClick={onClose}>

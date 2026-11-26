@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// E2E for the 3-day free trial module against a live dev server + remote Supabase.
-// 1) Register -> approve -> org in 'trial' with ~3-day deadline
+// E2E for the 30-day free trial module against a live dev server + remote Supabase.
+// 1) Register -> approve -> org in 'trial' with ~30-day deadline
 // 2) Owner login -> /api/trial active + banner data (phones, days)
 // 3) Force-expire -> lazy flip to trial_expired; /dashboard redirects to /trial-expired
 // 4) Data API rejects while expired; /trial-expired page serves
@@ -127,7 +127,7 @@ async function main() {
   check('org stored plan=trial', orgRow?.plan === 'trial', orgRow?.plan || 'n/a');
   const deadline = orgRow?.trial_ends_at ? new Date(orgRow.trial_ends_at).getTime() : 0;
   const diffDays = (deadline - Date.now()) / 86400000;
-  check('trial deadline is ~3 days ahead', diffDays > 2.5 && diffDays < 3.5, `${diffDays.toFixed(2)} days`);
+  check('trial deadline is ~30 days ahead', diffDays > 29.5 && diffDays < 30.5, `${diffDays.toFixed(2)} days`);
 
   console.log('== 2) Owner sign-in during trial ==');
   const owner = await signInAs(ownerEmail, ownerPass);
@@ -135,7 +135,7 @@ async function main() {
 
   const gate = await api(`${BASE}/api/trial`, { headers: { Cookie: owner.cookie } });
   check('/api/trial returns active trial', gate.json?.status === 'active' && gate.json?.plan === 'trial', `status=${gate.json?.status}`);
-  check('banner data present (days + phones)', gate.json?.trial_days === 3 && gate.json?.contact_phone_1 === '0759327843' && gate.json?.contact_phone_2 === '0768082948', `${gate.json?.contact_phone_1}/${gate.json?.contact_phone_2}`);
+  check('banner data present (days + phones)', gate.json?.trial_days === 30 && gate.json?.contact_phone_1 === '0768082948' && gate.json?.contact_phone_2 === '0746047086', `${gate.json?.contact_phone_1}/${gate.json?.contact_phone_2}`);
 
   const dash = await fetch(`${BASE}/dashboard`, { headers: { Cookie: owner.cookie }, redirect: 'manual' });
   check('GET /dashboard allowed during trial', dash.status === 200, `status=${dash.status}`);
@@ -188,6 +188,42 @@ async function main() {
   const gateFull = await api(`${BASE}/api/trial`, { headers: { Cookie: owner.cookie } });
   check('owner plan full + no deadline', gateFull.json?.plan === 'full' && gateFull.json?.trial_ends_at == null, `plan=${gateFull.json?.plan}`);
   check('status active', gateFull.json?.status === 'active', gateFull.json?.status || 'n/a');
+
+  console.log('== 6) Plan upgrade from Drug Shop to Pharmacy ==');
+  const dataTables = ['branches', 'products', 'sales', 'customers'];
+  const countsBefore = {};
+  for (const table of dataTables) {
+    const { count } = await service.from(table).select('id', { count: 'exact', head: true }).eq('organization_id', orgId);
+    countsBefore[table] = count ?? 0;
+  }
+
+  const upgradeReq = await api(`${BASE}/api/plan/upgrade`, {
+    method: 'POST',
+    headers: { Cookie: owner.cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ note: 'e2e upgrade' }),
+  });
+  check('owner submits upgrade request', upgradeReq.status === 200 && upgradeReq.json?.ok === true, `status=${upgradeReq.status}`);
+
+  const gatePending = await api(`${BASE}/api/trial`, { headers: { Cookie: owner.cookie } });
+  check('gate shows pending upgrade', gatePending.json?.pending_upgrade?.status === 'pending');
+
+  const upgradeList = await api(`${BASE}/api/super-admin/plan-upgrades`, { headers: { Cookie: admin.cookie } });
+  check('super admin sees upgrade request', Array.isArray(upgradeList.json?.data) && upgradeList.json.data.some((r) => r.organization_id === orgId), `count=${upgradeList.json?.data?.length}`);
+
+  const upgradeId = upgradeReq.json?.request?.id;
+  const upgradeApprove = await api(`${BASE}/api/super-admin/plan-upgrades/${upgradeId}/approve`, {
+    method: 'POST',
+    headers: { Cookie: admin.cookie },
+  });
+  check('super admin approves upgrade', upgradeApprove.status === 200 && upgradeApprove.json?.ok === true, `status=${upgradeApprove.status}`);
+
+  const orgAfter = (await service.from('organizations').select('plan_tier').eq('id', orgId).single()).data;
+  check('organization tier is pharmacy', orgAfter?.plan_tier === 'pharmacy', orgAfter?.plan_tier || 'n/a');
+
+  for (const table of dataTables) {
+    const { count } = await service.from(table).select('id', { count: 'exact', head: true }).eq('organization_id', orgId);
+    check(`${table} rows preserved after upgrade`, (count ?? 0) === countsBefore[table], `${countsBefore[table]} -> ${count ?? 0}`);
+  }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

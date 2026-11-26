@@ -9,6 +9,7 @@ import { Select } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { PageHeader } from "@/components/ui/page-header";
+import { PushNotificationsCard } from "@/components/push-notifications-card";
 import { Building2, MapPin, Receipt, Save, Plus, Pencil, Trash2, Power, ChevronDown, ChevronUp, Settings2, KeyRound, ShieldCheck } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useCallback, useEffect, useState } from "react";
@@ -189,6 +190,8 @@ export default function SettingsPage(){
           <Button onClick={saveOrg} disabled={saving}><Save className="h-4 w-4 mr-2"/>{saving?"Saving...":"Save Organization"}</Button>
         </CardContent>
       </Card>
+
+      <PushNotificationsCard />
 
       <Card>
         <CardHeader>

@@ -25,6 +25,21 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Search } from "lucide-react";
+import { planTierLabel } from "@/lib/trial-utils";
+
+type UpgradeRequest = {
+  id: string;
+  organization_id: string;
+  from_tier: string;
+  to_tier: string;
+  status: string;
+  note: string | null;
+  created_at: string;
+  business_name: string;
+  reference: string | null;
+  owner_email: string | null;
+  owner_phone: string | null;
+};
 
 type Registration = {
   id: string;
@@ -46,6 +61,7 @@ type Registration = {
     id: string;
     name: string;
     plan: string | null;
+    plan_tier: string | null;
     status: string | null;
     trial_ends_at: string | null;
     paid_cycles: number | null;
@@ -54,7 +70,7 @@ type Registration = {
 };
 
 type Counts = Record<string, number>;
-type DialogKind = "approve" | "reject" | "suspend" | "activate" | "extend-trial" | "grant-full" | "approve-full" | null;
+type DialogKind = "approve" | "reject" | "suspend" | "activate" | "extend-trial" | "grant-full" | "approve-full" | "decline-upgrade" | null;
 
 const STATUS_BADGE: Record<string, string> = {
   pending: "warning",
@@ -95,6 +111,10 @@ async function api(url: string, method = "GET", body?: unknown) {
 export default function SuperAdminAccountsPage() {
   const { toast } = useToast();
   const [rows, setRows] = React.useState<Registration[]>([]);
+  const [upgrades, setUpgrades] = React.useState<UpgradeRequest[]>([]);
+  const [selectedUpgrade, setSelectedUpgrade] = React.useState<UpgradeRequest | null>(null);
+  const [upgradeBusy, setUpgradeBusy] = React.useState<string | null>(null);
+  const [declineNote, setDeclineNote] = React.useState("");
   const [total, setTotal] = React.useState(0);
   const [counts, setCounts] = React.useState<Counts>({ pending: 0, active: 0, suspended: 0, rejected: 0 });
   const [loading, setLoading] = React.useState(true);
@@ -107,8 +127,47 @@ export default function SuperAdminAccountsPage() {
   const [dialog, setDialog] = React.useState<DialogKind>(null);
   const [busy, setBusy] = React.useState<DialogKind>(null);
   const [rejectReason, setRejectReason] = React.useState("");
-  const [extendDays, setExtendDays] = React.useState(3);
+  const [extendDays, setExtendDays] = React.useState(30);
   const [approveMonths, setApproveMonths] = React.useState(1);
+
+  const loadUpgrades = React.useCallback(async () => {
+    const { json } = await api("/api/super-admin/plan-upgrades");
+    if (!json.error) setUpgrades(json.data ?? []);
+  }, []);
+
+  const actOnUpgrade = async (kind: "approve" | "decline", request: UpgradeRequest) => {
+    setUpgradeBusy(`${kind}:${request.id}`);
+    try {
+      const { status: s, json } = await api(
+        `/api/super-admin/plan-upgrades/${request.id}/${kind}`,
+        "POST",
+        kind === "decline" ? { note: declineNote } : {},
+      );
+      if (s !== 200 || !json.ok) {
+        toast({ title: "Action failed", description: json.error || "Please try again.", variant: "error" });
+        return;
+      }
+      toast({
+        title: kind === "approve" ? "Upgrade approved" : "Upgrade declined",
+        description:
+          kind === "approve"
+            ? `${request.business_name} is now on the Pharmacy plan. All account data is unchanged.`
+            : `${request.business_name} stays on the ${planTierLabel(request.from_tier)} plan.`,
+        variant: "success",
+      });
+      setSelectedUpgrade(null);
+      setDeclineNote("");
+      await Promise.all([loadUpgrades(), load(q, status, page, false)]);
+    } catch {
+      toast({ title: "Action failed", description: "Network error. Please try again.", variant: "error" });
+    } finally {
+      setUpgradeBusy(null);
+    }
+  };
+
+  React.useEffect(() => {
+    void loadUpgrades();
+  }, [loadUpgrades]);
 
   const load = React.useCallback(async (search = q, st = status, pg = page, showLoader = true) => {
     if (showLoader) setLoading(true);
@@ -145,7 +204,7 @@ export default function SuperAdminAccountsPage() {
         if (kind === "approve" && json.login?.provisionalPassword) {
           description = `Temporary password for ${json.login.email}: ${json.login.provisionalPassword} (share it with the owner).`;
         } else if (kind === "approve") {
-          description = `${json.login?.email ?? ""} can now sign in (3-day free trial starts now).`;
+          description = `${json.login?.email ?? ""} can now sign in (${json.trial_days ?? 30}-day free trial starts now).`;
         } else if (kind === "extend-trial") {
           description = `${json.trial_days ?? "(unknown)"} more days added. The owner can sign in immediately.`;
         } else if (kind === "grant-full") {
@@ -157,7 +216,7 @@ export default function SuperAdminAccountsPage() {
         setSelected(null);
         setDialog(null);
         setRejectReason("");
-        setExtendDays(3);
+        setExtendDays(30);
         setApproveMonths(1);
         load(q, status, page, true);
       } else {
@@ -193,6 +252,54 @@ export default function SuperAdminAccountsPage() {
           </Card>
         ))}
       </div>
+
+      {upgrades.length > 0 && (
+        <Card>
+          <CardContent className="space-y-3 p-4">
+            <div className="flex items-center gap-2">
+              <h2 className="text-lg font-semibold">Plan upgrade requests</h2>
+              <Badge variant="warning">{upgrades.length}</Badge>
+            </div>
+            {upgrades.map((request) => (
+              <div
+                key={request.id}
+                className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="space-y-1 text-sm">
+                  <p className="font-medium">
+                    {request.business_name}{" "}
+                    <span className="font-mono text-xs text-muted-foreground">{request.reference}</span>
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {planTierLabel(request.from_tier)} → {planTierLabel(request.to_tier)} · requested{" "}
+                    {fmtDate(request.created_at)}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {request.owner_email} · {request.owner_phone}
+                  </p>
+                  {request.note && <p className="text-xs italic">“{request.note}”</p>}
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <Button size="sm" loading={upgradeBusy === `approve:${request.id}`} loadingLabel="Approving..." onClick={() => actOnUpgrade("approve", request)}>
+                    Approve
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={upgradeBusy !== null}
+                    onClick={() => {
+                      setSelectedUpgrade(request);
+                      setDialog("decline-upgrade");
+                    }}
+                  >
+                    Decline
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardContent className="p-4">
@@ -258,6 +365,7 @@ export default function SuperAdminAccountsPage() {
                         <td className="p-3">
                           <Badge variant={STATUS_BADGE[displayStatus(r)] as any}>{STATUS_LABEL[displayStatus(r)]}</Badge>
                           {r.organizations?.plan === "trial" && <Badge variant="warning" className="ml-1">Trial</Badge>}
+                          <Badge variant="outline" className="ml-1">{planTierLabel(r.organizations?.plan_tier)}</Badge>
                           {r.organizations?.plan === "full" && (r.organizations?.paid_cycles ?? 0) > 0 && (
                             <Badge variant="secondary" className="ml-1">
                               {r.organizations?.paid_cycles} cycle{r.organizations?.paid_cycles !== 1 ? "s" : ""}
@@ -283,6 +391,7 @@ export default function SuperAdminAccountsPage() {
                       <span className="flex items-center gap-1">
                         <Badge variant={STATUS_BADGE[displayStatus(r)] as any}>{STATUS_LABEL[displayStatus(r)]}</Badge>
                         {r.organizations?.plan === "trial" && <Badge variant="warning">Trial</Badge>}
+                        <Badge variant="outline">{planTierLabel(r.organizations?.plan_tier)}</Badge>
                         {r.organizations?.plan === "full" && (r.organizations?.paid_cycles ?? 0) > 0 && (
                           <Badge variant="secondary">{r.organizations?.paid_cycles} cyc.</Badge>
                         )}
@@ -322,7 +431,8 @@ export default function SuperAdminAccountsPage() {
                 <SheetDescription>
                   {selected.reference} ·{" "}
                   <Badge variant={STATUS_BADGE[displayStatus(selected)] as any}>{STATUS_LABEL[displayStatus(selected)]}</Badge>
-                  {selected.organizations?.plan === "trial" && <Badge variant="warning" className="ml-1">3-day free trial</Badge>}
+                  {selected.organizations?.plan === "trial" && <Badge variant="warning" className="ml-1">Free trial</Badge>}
+                  <Badge variant="outline" className="ml-1">{planTierLabel(selected.organizations?.plan_tier)}</Badge>
                 </SheetDescription>
               </SheetHeader>
               <div className="mt-6 space-y-4 text-sm">
@@ -337,6 +447,7 @@ export default function SuperAdminAccountsPage() {
                     <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Location</dt><dd>{selected.location || "—"}</dd></div>
                     <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Registered</dt><dd>{new Date(selected.created_at).toLocaleString()}</dd></div>
                     <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Plan</dt><dd>{selected.organizations?.plan === "trial" ? "Trial" : selected.organizations?.plan === "full" ? "Full" : "—"}</dd></div>
+                    <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Tier</dt><dd>{planTierLabel(selected.organizations?.plan_tier)}</dd></div>
                     <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Trial ends</dt><dd>{fmtDate(selected.organizations?.trial_ends_at)}</dd></div>
                     {(selected.organizations?.paid_cycles ?? 0) > 0 && (
                       <>
@@ -412,8 +523,8 @@ export default function SuperAdminAccountsPage() {
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setDialog(null)} disabled={busy !== null}>Cancel</Button>
-              <Button onClick={() => runAction("approve", selected.id)} disabled={busy !== null}>
-                {busy === "approve" ? "Approving..." : "Approve Account"}
+              <Button onClick={() => runAction("approve", selected.id)} loading={busy === "approve"} loadingLabel="Approving...">
+                Approve Account
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -441,10 +552,12 @@ export default function SuperAdminAccountsPage() {
               <Button variant="outline" onClick={() => setDialog(null)} disabled={busy !== null}>Cancel</Button>
               <Button
                 variant="destructive"
-                disabled={busy !== null || rejectReason.trim().length === 0}
+                disabled={rejectReason.trim().length === 0}
+                loading={busy === "reject"}
+                loadingLabel="Rejecting..."
                 onClick={() => runAction("reject", selected.id, { reason: rejectReason })}
               >
-                {busy === "reject" ? "Rejecting..." : "Reject Account"}
+                Reject Account
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -462,8 +575,8 @@ export default function SuperAdminAccountsPage() {
             </DialogHeader>
             <DialogFooter>
               <Button variant="outline" onClick={() => setDialog(null)} disabled={busy !== null}>Cancel</Button>
-              <Button variant="destructive" onClick={() => runAction("suspend", selected.id)} disabled={busy !== null}>
-                {busy === "suspend" ? "Deactivating..." : "Deactivate Account"}
+              <Button variant="destructive" onClick={() => runAction("suspend", selected.id)} loading={busy === "suspend"} loadingLabel="Deactivating...">
+                Deactivate Account
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -479,8 +592,8 @@ export default function SuperAdminAccountsPage() {
             </DialogHeader>
             <DialogFooter>
               <Button variant="outline" onClick={() => setDialog(null)} disabled={busy !== null}>Cancel</Button>
-              <Button onClick={() => runAction("activate", selected.id)} disabled={busy !== null}>
-                {busy === "activate" ? "Activating..." : "Activate Account"}
+              <Button onClick={() => runAction("activate", selected.id)} loading={busy === "activate"} loadingLabel="Activating...">
+                Activate Account
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -503,12 +616,12 @@ export default function SuperAdminAccountsPage() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="extend-days">Extra days</Label>
-              <Input id="extend-days" type="number" min={1} max={90} value={extendDays} onChange={(e) => setExtendDays(Math.max(1, Math.min(90, Number(e.target.value) || 3)))} />
+              <Input id="extend-days" type="number" min={1} max={90} value={extendDays} onChange={(e) => setExtendDays(Math.max(1, Math.min(90, Number(e.target.value) || 30)))} />
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setDialog(null)} disabled={busy !== null}>Cancel</Button>
-              <Button onClick={() => runAction("extend-trial", selected.id, { trial_days: extendDays })} disabled={busy !== null}>
-                {busy === "extend-trial" ? "Extending..." : "Extend Trial"}
+              <Button onClick={() => runAction("extend-trial", selected.id, { trial_days: extendDays })} loading={busy === "extend-trial"} loadingLabel="Extending...">
+                Extend Trial
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -558,8 +671,8 @@ export default function SuperAdminAccountsPage() {
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setDialog(null)} disabled={busy !== null}>Cancel</Button>
-              <Button onClick={() => runAction("approve-full", selected.id, { months: approveMonths })} disabled={busy !== null}>
-                {busy === "approve-full" ? "Approving..." : "Approve Account"}
+              <Button onClick={() => runAction("approve-full", selected.id, { months: approveMonths })} loading={busy === "approve-full"} loadingLabel="Approving...">
+                Approve Account
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -610,8 +723,53 @@ export default function SuperAdminAccountsPage() {
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setDialog(null)} disabled={busy !== null}>Cancel</Button>
-              <Button onClick={() => runAction("grant-full", selected.id, { months: approveMonths })} disabled={busy !== null}>
-                {busy === "grant-full" ? "Granting..." : "Grant Full Access"}
+              <Button onClick={() => runAction("grant-full", selected.id, { months: approveMonths })} loading={busy === "grant-full"} loadingLabel="Granting...">
+                Grant Full Access
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+
+      <Dialog
+        open={dialog === "decline-upgrade"}
+        onOpenChange={(o) => {
+          if (!o) {
+            setDialog(null);
+            setSelectedUpgrade(null);
+            setDeclineNote("");
+          }
+        }}
+      >
+        {selectedUpgrade && (
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Decline this upgrade request?</DialogTitle>
+              <DialogDescription>
+                {selectedUpgrade.business_name} will stay on the {planTierLabel(selectedUpgrade.from_tier)} plan.
+                No account data is changed.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2">
+              <Label htmlFor="decline-note">Reason <span className="font-normal text-muted-foreground">(optional)</span></Label>
+              <textarea
+                id="decline-note"
+                className="flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                placeholder="e.g. Payment not yet confirmed"
+                maxLength={500}
+                value={declineNote}
+                onChange={(e) => setDeclineNote(e.target.value)}
+              />
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDialog(null)} disabled={upgradeBusy !== null}>Cancel</Button>
+              <Button
+                variant="destructive"
+                onClick={() => actOnUpgrade("decline", selectedUpgrade)}
+                loading={upgradeBusy === `decline:${selectedUpgrade.id}`}
+                loadingLabel="Declining..."
+              >
+                Decline Request
               </Button>
             </DialogFooter>
           </DialogContent>

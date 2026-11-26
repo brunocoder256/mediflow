@@ -53,8 +53,8 @@ export function TrialBanner({ gate }: { gate: TrialGate | null }) {
   const isTrial = isTrialActive(effective);
   if (live <= 0) return null;
 
-  const phone1 = effective?.contact_phone_1 ?? "0759327843";
-  const phone2 = effective?.contact_phone_2 ?? "0768082948";
+  const phone1 = effective?.contact_phone_1 ?? "0768082948";
+  const phone2 = effective?.contact_phone_2 ?? "0746047086";
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-sm text-amber-900">

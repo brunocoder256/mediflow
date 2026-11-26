@@ -36,11 +36,11 @@ export default function DemoPage() {
           <Reveal className="mt-8">
             <div className="flex flex-col items-center justify-center gap-3 sm:flex-row">
               <Link
-                href="tel:0759327843"
+                href="tel:0768082948"
                 className="btn-lift inline-flex items-center gap-2 rounded-lg bg-teal-700 px-6 py-3.5 text-sm font-semibold text-white shadow-md shadow-teal-700/20 hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2"
               >
                 <Phone className="h-4 w-4" />
-                Request a demo — call 0759327843
+                Request a demo — call 0768082948
               </Link>
               <Link
                 href="/auth/signup"

@@ -11,7 +11,7 @@ export const SITE_DESCRIPTION =
   "MediFlow IQ is a modern pharmacy and drug-shop management system for sales, inventory, purchasing, customers, suppliers, expenses and reports — one connected platform.";
 export const OG_IMAGE = "/Mediflow IQ logo.png";
 export const OG_IMAGE_DIMENSIONS = { width: 1254, height: 1254 };
-export const CONTACT_PHONES = ["0759327843", "0768082948"] as const;
+export const CONTACT_PHONES = ["0768082948", "0746047086"] as const;
 
 export function siteUrl(path = ""): string {
   const clean = path.startsWith("/") ? path : `/${path}`;

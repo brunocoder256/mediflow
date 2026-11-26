@@ -1,8 +1,19 @@
+import type { PlanTier } from '@/types/database';
+
+export type PendingPlanUpgrade = {
+  id: string;
+  from_tier: PlanTier;
+  to_tier: PlanTier;
+  status: 'pending';
+  created_at: string;
+};
+
 export type TrialGate = {
   organization_id: string | null;
   organization_name: string | null;
   status: string;
   plan: string;
+  plan_tier: PlanTier;
   blocked: boolean;
   reason: string | null;
   trial_ends_at: string | null;
@@ -11,7 +22,12 @@ export type TrialGate = {
   trial_days: number;
   contact_phone_1: string;
   contact_phone_2: string;
+  pending_upgrade: PendingPlanUpgrade | null;
 };
+
+export function planTierLabel(tier: PlanTier | string | null | undefined): string {
+  return tier === 'pharmacy' ? 'Pharmacy' : 'Drug Shop';
+}
 
 export function isTrialActive(gate: TrialGate | null): boolean {
   return !!gate && gate.status === 'active' && gate.plan === 'trial' && !gate.blocked;

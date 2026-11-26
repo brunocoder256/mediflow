@@ -12,6 +12,9 @@
 /** Movement direction for inventory tracking. */
 export type MovementType = 'PURCHASE' | 'SALE' | 'SALE_RETURN' | 'PURCHASE_RETURN' | 'ADJUSTMENT_IN' | 'ADJUSTMENT_OUT' | 'TRANSFER_IN' | 'TRANSFER_OUT' | 'OPENING_BALANCE' | 'EXPIRED' | 'DAMAGED';
 
+/** Subscription tier of an organization. */
+export type PlanTier = 'drugshop' | 'pharmacy';
+
 /** Current state of a sale. */
 export type SaleStatus = 'COMPLETED' | 'HELD' | 'VOIDED' | 'REFUNDED' | 'PARTIALLY_REFUNDED';
 
@@ -106,11 +109,28 @@ export interface Organization {
   timezone: string | null;
   status: string;
   plan: string;
+  plan_tier: PlanTier;
   trial_ends_at: string | null;
   paid_cycles: number;
   access_ends_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/**
+ * An owner-initiated request to move an organization to another plan tier.
+ */
+export interface PlanUpgradeRequest {
+  id: string;
+  organization_id: string;
+  requested_by: string | null;
+  from_tier: PlanTier;
+  to_tier: PlanTier;
+  status: 'pending' | 'approved' | 'declined';
+  note: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  created_at: string;
 }
 
 /**
@@ -1072,6 +1092,11 @@ export interface Database {
         Row: Organization;
         Insert: Omit<Organization, 'id' | 'created_at' | 'updated_at'>;
         Update: Partial<Omit<Organization, 'id' | 'created_at' | 'updated_at'>>;
+      };
+      plan_upgrade_requests: {
+        Row: PlanUpgradeRequest;
+        Insert: Omit<PlanUpgradeRequest, 'id' | 'created_at' | 'decided_at'>;
+        Update: Partial<Omit<PlanUpgradeRequest, 'id' | 'created_at'>>;
       };
       branches: {
         Row: Branch;

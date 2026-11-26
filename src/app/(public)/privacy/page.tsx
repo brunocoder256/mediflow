@@ -56,7 +56,7 @@ const SECTIONS = [
   },
   {
     title: "12. Contact",
-    body: "For privacy questions, contact the MediFlow IQ team by phone on 0759327843 or 0768082948.",
+    body: "For privacy questions, contact the MediFlow IQ team by phone on 0768082948 or 0746047086.",
   },
 ];
 

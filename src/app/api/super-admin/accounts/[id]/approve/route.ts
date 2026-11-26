@@ -179,7 +179,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
     return NextResponse.json({
       ok: true,
-      account: { reference: reg.reference, organization_id: org.id, status: 'active', plan: 'trial', trial_ends_at: trialEndsAt },
+      account: { reference: reg.reference, organization_id: org.id, status: 'active', plan: 'trial', plan_tier: 'drugshop', trial_ends_at: trialEndsAt },
+      trial_days: trialDays,
       login,
     });
   } catch (e: any) {

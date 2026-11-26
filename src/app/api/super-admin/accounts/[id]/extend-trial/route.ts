@@ -9,7 +9,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   try {
     const { id } = await params;
     const body = await req.json().catch(() => ({}));
-    const days = Math.min(90, Math.max(1, parseInt(body.trial_days ?? '3', 10) || 3));
+    const days = Math.min(90, Math.max(1, parseInt(body.trial_days ?? '30', 10) || 30));
 
     const sb: any = await createServerSupabaseClient();
     if (!(await isSuperAdmin(sb))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });

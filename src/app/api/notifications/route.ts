@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { sanitizeError } from '@/lib/security';
 import { getSB } from '@/lib/services/supabase';
+import { dispatchPendingPushNotifications } from '@/lib/push';
 import {
   syncInventoryNotifications,
   getNotificationsForUser,
@@ -27,6 +28,7 @@ export async function GET(req: Request) {
     const branchId = new URL(req.url).searchParams.get('branch_id');
     // Refresh alerts from authoritative data so the bell is live.
     await syncInventoryNotifications(auth.profile.organization_id, branchId).catch(() => null);
+    await dispatchPendingPushNotifications().catch(() => 0);
     const data = await getNotificationsForUser(auth.profile.id);
     return NextResponse.json(data);
   } catch (e: any) {

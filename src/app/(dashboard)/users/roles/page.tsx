@@ -423,8 +423,8 @@ function RoleEditor({
       </div>
 
       <div className="flex gap-2">
-        <Button type="submit" disabled={saving || !name.trim()} className="flex-1">
-          {saving ? "Saving..." : "Save Role"}
+        <Button type="submit" disabled={!name.trim()} loading={saving} loadingLabel="Saving..." className="flex-1">
+          Save Role
         </Button>
         <Button type="button" variant="outline" onClick={onCancel}>
           Cancel

@@ -75,6 +75,7 @@ export default function SuppliersPage(){
   const [showApproval,setShowApproval]=React.useState(false);
   const [approvalAmount,setApprovalAmount]=React.useState("");
   const [approvalReason,setApprovalReason]=React.useState("");
+  const [unlinking,setUnlinking]=React.useState<string|null>(null);
   const perPage=14;
   const pendingSupplierRows = usePendingSuppliers();
   const mergedSuppliers = React.useMemo(()=>[...pendingSupplierRows, ...data],[pendingSupplierRows, data]);
@@ -863,7 +864,7 @@ const [sRes, bRes, pRes]=await Promise.all([
                               <TableCell>UGX {Number(ps.current_price ?? ps.supplier_price ?? 0).toLocaleString()}</TableCell>
                               <TableCell>{ps.lead_time_days ?? detailData.supplier.lead_time_days ?? "—"}d</TableCell>
                               <TableCell>{ps.is_preferred ? <Badge variant="success">Preferred</Badge> : <Badge variant="outline">No</Badge>}</TableCell>
-                              <TableCell><Button variant="ghost" size="sm" onClick={async()=>{ if(!confirm("Unlink?")) return; await fetch("/api/suppliers",{method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({action:"unlink_product", id: ps.id})}); openDetail(showDetail!); }}><Trash2 className="h-3 w-3"/></Button></TableCell>
+                              <TableCell><Button variant="ghost" size="sm" loading={unlinking === ps.id} loadingLabel="Unlinking..." onClick={async()=>{ if(!confirm("Unlink?")) return; setUnlinking(ps.id); try { await fetch("/api/suppliers",{method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({action:"unlink_product", id: ps.id})}); openDetail(showDetail!); } finally { setUnlinking(null); } }}><Trash2 className="h-3 w-3"/></Button></TableCell>
                             </TableRow>
                           ))}
                         </TableBody></Table>
