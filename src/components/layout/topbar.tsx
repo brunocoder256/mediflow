@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import { createBrowserClient } from "@/lib/supabase/client";
 import { performLogout } from "@/lib/logout";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Dialog,
@@ -23,9 +22,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
-import { cacheGate, planTierLabel, type TrialGate } from "@/lib/trial-utils";
+import { cacheGate, type TrialGate } from "@/lib/trial-utils";
 import { ThemeToggle } from "./theme-toggle";
 import { NotificationsMenu } from "./notifications-menu";
+import { UpgradeMenu } from "./upgrade-menu";
 import { HelpMenu } from "./help-menu";
 import { HelpAssistantButton } from "./help-assistant-button";
 import { useOnlineStatus } from "@/hooks/use-online-status";
@@ -42,18 +42,12 @@ import {
   WifiOff,
   ChevronsUpDown,
   LogOut,
-  Sparkles,
-  ArrowUpRight,
 } from "lucide-react";
 
 interface TopbarProps {
   onMenuClick: () => void;
   title?: string;
   children?: React.ReactNode;
-}
-
-function isPharmacyTier(tier: string): boolean {
-  return tier === "pro" || tier === "enterprise" || tier === "pharmacy";
 }
 
 export function Topbar({ onMenuClick, title, children }: TopbarProps) {
@@ -164,44 +158,11 @@ export function Topbar({ onMenuClick, title, children }: TopbarProps) {
       </div>
 
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="outline"
-              className="flex h-9 shrink-0 items-center justify-center gap-2 px-2.5 lg:px-4"
-              title="Your plan"
-            >
-              <span className="text-sm font-medium lg:hidden">Upgrade</span>
-              <Sparkles className="hidden h-4 w-4 text-primary lg:block" />
-              <span className="hidden text-sm text-muted-foreground lg:inline">Plan:</span>
-              <span className="hidden text-sm font-medium lg:inline">{planTierLabel(planTier)}</span>
-              {gate?.pending_upgrade && (
-                <Badge variant="warning" className="hidden px-1.5 py-0 text-[10px] lg:inline-flex">Pending</Badge>
-              )}
-              <ChevronsUpDown className="hidden h-3.5 w-3.5 text-muted-foreground lg:block" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent className="w-64" align="end">
-            <DropdownMenuLabel>Current plan: {planTierLabel(planTier)}</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {isPharmacyTier(planTier) ? (
-              <div className="px-3 py-2 text-sm text-muted-foreground">You are on the {planTierLabel(planTier)} plan.</div>
-            ) : gate?.pending_upgrade ? (
-              <div className="px-3 py-2 text-sm text-muted-foreground">
-                Your Pharmacy upgrade is waiting for confirmation.
-              </div>
-            ) : (
-              <DropdownMenuItem onSelect={() => setUpgradeOpen(true)}>
-                <ArrowUpRight className="mr-2 h-4 w-4" />
-                <span>Upgrade to Pharmacy</span>
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            <div className="px-3 py-2 text-xs text-muted-foreground">
-              Upgrading keeps all branches, products, sales and customers.
-            </div>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <UpgradeMenu
+          planTier={planTier}
+          gate={gate}
+          onUpgrade={() => setUpgradeOpen(true)}
+        />
 
         {countryCode && (
           <div
@@ -326,7 +287,7 @@ export function Topbar({ onMenuClick, title, children }: TopbarProps) {
     </header>
 
     <Dialog open={upgradeOpen} onOpenChange={setUpgradeOpen}>
-      <DialogContent>
+      <DialogContent className="max-h-[92dvh] w-[calc(100%-1.5rem)] p-5 sm:p-6">
         <DialogHeader>
           <DialogTitle>Upgrade to the Pharmacy plan</DialogTitle>
           <DialogDescription>
