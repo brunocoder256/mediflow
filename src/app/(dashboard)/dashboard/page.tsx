@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
+import { UpgradeMenu } from "@/components/layout/upgrade-menu";
 import { StatCard } from "@/components/ui/stat-card";
 import {
   ShoppingCart,
@@ -29,6 +30,7 @@ import { createBrowserClient } from "@/lib/supabase/client";
 import { usePendingSales, useMediflowSynced } from "@/lib/offline/pending-overlay";
 import { cachedFetch } from "@/lib/offline/cached-fetch";
 import { useOnlineStatus } from "@/hooks/use-online-status";
+import { cacheGate, readCachedGate, type TrialGate } from "@/lib/trial-utils";
 import {
   Area,
   AreaChart,
@@ -73,6 +75,7 @@ export default function DashboardPage() {
   const [err, setErr] = React.useState<string | null>(null);
   const [viewingCached, setViewingCached] = React.useState(false);
   const [mounted, setMounted] = React.useState(false);
+  const [gate, setGate] = React.useState<TrialGate | null>(() => readCachedGate());
   const pendingSales = usePendingSales();
   const { isOnline } = useOnlineStatus();
 
@@ -95,6 +98,23 @@ export default function DashboardPage() {
       setLoading(false);
     }
   }, []);
+
+  const loadGate = React.useCallback(async () => {
+    try {
+      const res = await fetch("/api/trial", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && !data.error) {
+        setGate(data);
+        cacheGate(data);
+      }
+    } catch {
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void loadGate();
+  }, [loadGate]);
 
   React.useEffect(() => {
     setMounted(true);
@@ -221,6 +241,7 @@ export default function DashboardPage() {
 
   const COLORS = ["#0f766e", "#2563eb", "#f59e0b", "#dc2626", "#7c3aed"];
   const hasData = !!merged;
+  const planTier = gate?.plan_tier ?? "starter";
 
   return (
     <div className="space-y-6">
@@ -240,8 +261,15 @@ export default function DashboardPage() {
           loading ? (
             <Skeleton className="h-4 w-48 mt-1" />
           ) : (
-            <span>
-              {todayLabel} — here&apos;s what&apos;s happening with your pharmacy today.
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>{todayLabel} — here&apos;s what&apos;s happening with your pharmacy today.</span>
+              <span className="inline-flex sm:hidden">
+                <UpgradeMenu
+                  planTier={planTier}
+                  gate={gate}
+                  onGateRefresh={loadGate}
+                />
+              </span>
             </span>
           )
         }

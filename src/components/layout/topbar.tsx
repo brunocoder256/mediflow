@@ -6,14 +6,6 @@ import { performLogout } from "@/lib/logout";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -21,7 +13,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useToast } from "@/hooks/use-toast";
 import { cacheGate, type TrialGate } from "@/lib/trial-utils";
 import { ThemeToggle } from "./theme-toggle";
 import { NotificationsMenu } from "./notifications-menu";
@@ -56,13 +47,9 @@ export function Topbar({ onMenuClick, title, children }: TopbarProps) {
     email: "",
     avatar: "",
   });
-  const { toast } = useToast();
   const { isOnline, wasOffline } = useOnlineStatus();
   const { branches, currentBranchId, defaultBranchId, setCurrentBranch } = useBranch();
   const [gate, setGate] = useState<TrialGate | null>(null);
-  const [upgradeOpen, setUpgradeOpen] = useState(false);
-  const [upgradeNote, setUpgradeNote] = useState("");
-  const [upgradeBusy, setUpgradeBusy] = useState(false);
   const { country, countryCode } = useRegion();
   const t = useT();
 
@@ -86,34 +73,6 @@ export function Topbar({ onMenuClick, title, children }: TopbarProps) {
   useEffect(() => {
     void loadGate();
   }, [loadGate]);
-
-  const submitUpgrade = async () => {
-    setUpgradeBusy(true);
-    try {
-      const res = await fetch("/api/plan/upgrade", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ note: upgradeNote }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast({ title: "Upgrade request failed", description: json.error ?? "Please try again.", variant: "error" });
-        return;
-      }
-      toast({
-        title: "Upgrade requested",
-        description: "Your Pharmacy plan is waiting for confirmation. All your data stays untouched.",
-        variant: "success",
-      });
-      setUpgradeOpen(false);
-      setUpgradeNote("");
-      await loadGate();
-    } catch {
-      toast({ title: "Upgrade request failed", description: "Network error. Please try again.", variant: "error" });
-    } finally {
-      setUpgradeBusy(false);
-    }
-  };
 
   const handleLogout = async () => {
     try {
@@ -158,11 +117,13 @@ export function Topbar({ onMenuClick, title, children }: TopbarProps) {
       </div>
 
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
-        <UpgradeMenu
-          planTier={planTier}
-          gate={gate}
-          onUpgrade={() => setUpgradeOpen(true)}
-        />
+        <div className="hidden sm:block">
+          <UpgradeMenu
+            planTier={planTier}
+            gate={gate}
+            onGateRefresh={loadGate}
+          />
+        </div>
 
         {countryCode && (
           <div
@@ -286,44 +247,6 @@ export function Topbar({ onMenuClick, title, children }: TopbarProps) {
       </div>
     </header>
 
-    <Dialog open={upgradeOpen} onOpenChange={setUpgradeOpen}>
-      <DialogContent className="max-h-[92dvh] w-[calc(100%-1.5rem)] p-5 sm:p-6">
-        <DialogHeader>
-          <DialogTitle>Upgrade to the Pharmacy plan</DialogTitle>
-          <DialogDescription>
-            Move from Drug Shop to Pharmacy without losing any data. Your organization, branches, products,
-            sales and customer records stay exactly where they are — only the plan changes.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-3 text-sm">
-          <div className="rounded-md bg-muted/40 p-3 text-xs text-muted-foreground">
-            Submit a request and the MediFlow team will confirm it. Your current plan stays active until the
-            upgrade is approved.
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="upgrade-note" className="text-sm font-medium">
-              Note for the team <span className="font-normal text-muted-foreground">(optional)</span>
-            </label>
-            <textarea
-              id="upgrade-note"
-              className="flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-              placeholder="e.g. Payment completed — please upgrade my account"
-              maxLength={500}
-              value={upgradeNote}
-              onChange={(e) => setUpgradeNote(e.target.value)}
-            />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => setUpgradeOpen(false)} disabled={upgradeBusy}>
-            Cancel
-          </Button>
-          <Button onClick={submitUpgrade} loading={upgradeBusy} loadingLabel="Submitting...">
-            Request Upgrade
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
     </>
   );
 }
