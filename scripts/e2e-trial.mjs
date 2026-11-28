@@ -218,7 +218,7 @@ async function main() {
   check('super admin approves upgrade', upgradeApprove.status === 200 && upgradeApprove.json?.ok === true, `status=${upgradeApprove.status}`);
 
   const orgAfter = (await service.from('organizations').select('plan_tier').eq('id', orgId).single()).data;
-  check('organization tier is pharmacy', orgAfter?.plan_tier === 'pharmacy', orgAfter?.plan_tier || 'n/a');
+  check('organization tier is pro', orgAfter?.plan_tier === 'pro', orgAfter?.plan_tier || 'n/a');
 
   for (const table of dataTables) {
     const { count } = await service.from(table).select('id', { count: 'exact', head: true }).eq('organization_id', orgId);
