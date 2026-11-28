@@ -241,6 +241,7 @@ interface DataCacheEntry {
   payload: unknown;
   cached_at: string;
   stale_at?: string | null;
+  scope?: string | null;
 }
 
 class MediFlowDB extends Dexie {
@@ -464,6 +465,10 @@ class MediFlowDB extends Dexie {
     }).upgrade(async (tx) => {
       // Existing queued rows have no owner. Leave organization_id/user_id null;
       // the next drain claims them for the organization that is signed in then.
+    });
+
+    this.version(12).stores({
+      dataCache: "id, url, cached_at, stale_at, scope",
     });
   }
 }

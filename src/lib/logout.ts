@@ -22,6 +22,7 @@
 import { createBrowserClient } from "@/lib/supabase/client";
 import { expireOfflineSessionSignal } from "@/lib/offline/session-signal";
 import { clearReauthToken } from "@/lib/passcode";
+import { clearPwaPageCaches } from "@/lib/offline/pwa";
 
 // Best-effort: expire any sb-* cookies that were written without httpOnly.
 function expireBrowserAuthCookies(): void {
@@ -47,6 +48,7 @@ async function clearLocalSessionData(): Promise<void> {
   // survive an explicit logout.
   expireOfflineSessionSignal();
   clearReauthToken();
+  await clearPwaPageCaches();
   try {
     window.localStorage.removeItem("mediflow_last_sync");
   } catch {
@@ -58,7 +60,7 @@ async function clearLocalSessionData(): Promise<void> {
  * Fully signs out the current user:
  *  1. Server route clears the httpOnly session cookies.
  *  2. Local signOut + cookie sweep as a resilient fallback (works offline).
- *  3. Clears the local offline read-cache and user context.
+ *  3. Clears cached app pages and live credentials while preserving offline data.
  * The caller is responsible for navigating away afterwards.
  */
 export async function performLogout(): Promise<void> {

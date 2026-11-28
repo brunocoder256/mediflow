@@ -1,4 +1,25 @@
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import withSerwistInit from "@serwist/next";
 import type { NextConfig } from "next";
+
+const revision = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout?.trim() || randomUUID();
+
+const withSerwist = withSerwistInit({
+  swSrc: "src/sw.ts",
+  swDest: "public/sw.js",
+  register: false,
+  reloadOnOnline: false,
+  cacheOnNavigation: true,
+  additionalPrecacheEntries: [
+    { url: "/offline.html", revision },
+    { url: "/manifest.json", revision },
+    { url: "/icon-32.png", revision },
+    { url: "/icon-192.png", revision },
+    { url: "/icon-512.png", revision },
+  ],
+  exclude: [/\.map$/, /^manifest.*\.js$/],
+});
 
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
@@ -47,4 +68,4 @@ const nextConfig: NextConfig = {
   ],
 };
 
-export default nextConfig;
+export default withSerwist(nextConfig);

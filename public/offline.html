@@ -51,30 +51,34 @@
   </div>
 
   <script>
-    // Automatically send the user back into the app once the server is reachable.
+    function setStatus(online) {
+      var status = document.getElementById("status");
+      var title = document.getElementById("title");
+      var msg = document.getElementById("msg");
+      if (online) {
+        title.textContent = "Back online";
+        msg.textContent = "Your saved work is ready. Open the app when you are ready.";
+        status.innerHTML = "Connected. <a class='btn' href='/dashboard'>Open MediFlow IQ</a>";
+      } else {
+        title.textContent = "You are offline";
+        msg.textContent = "Your saved data and offline queue are safe on this device.";
+        status.textContent = "Still offline — you can keep using saved pages.";
+      }
+    }
+
     function check() {
       if (navigator.onLine === false) {
-        document.getElementById("status").textContent = "Still offline — will reconnect automatically.";
+        setStatus(false);
         return;
       }
       fetch("/api/health", { cache: "no-store" })
-        .then(function (r) {
-          if (r.ok) {
-            document.getElementById("title").textContent = "Back online";
-            document.getElementById("msg").textContent = "Reconnecting you to MediFlow IQ…";
-            document.getElementById("status").textContent = "Connected. Redirecting…";
-            location.replace("/dashboard");
-          } else {
-            document.getElementById("status").textContent = "Still offline — will reconnect automatically.";
-          }
-        })
-        .catch(function () {
-          document.getElementById("status").textContent = "Still offline — will reconnect automatically.";
-        });
+        .then(function (r) { setStatus(r.ok); })
+        .catch(function () { setStatus(false); });
     }
 
+    window.addEventListener("online", check);
+    window.addEventListener("offline", function () { setStatus(false); });
     check();
-    setInterval(check, 3000);
   </script>
 </body>
 </html>

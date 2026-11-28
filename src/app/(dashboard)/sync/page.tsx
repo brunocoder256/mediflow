@@ -10,6 +10,7 @@ import { RefreshCw, Clock, Cloud, CloudOff, Wifi, WifiOff, AlertTriangle, CheckC
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { db } from "@/lib/offline/db";
 import { processSyncQueue } from "@/lib/offline/sync";
+import { getPwaStorageStatus, requestPersistentStorage, type PwaStorageStatus } from "@/lib/offline/pwa";
 
 function formatPayload(p:any){
   try{
@@ -25,6 +26,12 @@ export default function SyncPage(){
   const [syncing,setSyncing]=React.useState(false);
   const [lastSync,setLastSync]=React.useState<string | null>(null);
   const [detail,setDetail]=React.useState<any|null>(null);
+  const [storage,setStorage]=React.useState<PwaStorageStatus|null>(null);
+
+  const loadStorage=React.useCallback(async()=>{ setStorage(await getPwaStorageStatus()); },[]);
+  React.useEffect(()=>{ void loadStorage(); },[loadStorage]);
+
+  const formatMb=(bytes:number)=> `${(bytes/1024/1024).toFixed(1)} MB`;
 
   const load=React.useCallback(async()=>{
     const all=await db.syncQueue.toArray();
@@ -105,6 +112,10 @@ export default function SyncPage(){
         <p>POS → operation_id (UUID) → IndexedDB syncQueue → show OFFLINE / PENDING SYNC → online → server RPC validates (FEFO, expiry, stock, discount permission, cash session, idempotency) → commit in single PostgreSQL transaction or reject with reason.</p>
         <p>Conflicts: server changed stock → SYNC FAILED with reason “Insufficient stock for product X: need 5, available 3”. No silent overwrite, no duplicate sale on retry.</p>
         <p>Last sync: {lastSync ?? "—"}</p>
+        <div className="flex flex-wrap items-center gap-3 pt-2">
+          <span>Offline storage: {storage?.persisted ? "Protected from automatic eviction" : "Best effort (can be evicted)"}{storage?.usage ? ` · ${formatMb(storage.usage)} of ${formatMb(storage.quota)} used` : ""}</span>
+          {!storage?.persisted && <Button size="sm" variant="outline" onClick={async()=>{ await requestPersistentStorage(); await loadStorage(); }}>Protect offline storage</Button>}
+        </div>
       </CardContent></Card>
 
       <Dialog open={!!detail} onOpenChange={(o)=>!o && setDetail(null)}>

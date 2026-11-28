@@ -163,17 +163,22 @@ export function Topbar({ onMenuClick, title, children }: TopbarProps) {
         {children}
       </div>
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" className="flex h-9 items-center gap-2" title="Your plan">
-              <Sparkles className="h-4 w-4 text-primary" />
+            <Button
+              variant="outline"
+              className="flex h-9 shrink-0 items-center justify-center gap-2 px-2.5 lg:px-4"
+              title="Your plan"
+            >
+              <span className="text-sm font-medium lg:hidden">Upgrade</span>
+              <Sparkles className="hidden h-4 w-4 text-primary lg:block" />
               <span className="hidden text-sm text-muted-foreground lg:inline">Plan:</span>
-              <span className="text-sm font-medium">{planTierLabel(planTier)}</span>
+              <span className="hidden text-sm font-medium lg:inline">{planTierLabel(planTier)}</span>
               {gate?.pending_upgrade && (
-                <Badge variant="warning" className="px-1.5 py-0 text-[10px]">Pending</Badge>
+                <Badge variant="warning" className="hidden px-1.5 py-0 text-[10px] lg:inline-flex">Pending</Badge>
               )}
-              <ChevronsUpDown className="h-3.5 w-3.5 text-muted-foreground" />
+              <ChevronsUpDown className="hidden h-3.5 w-3.5 text-muted-foreground lg:block" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent className="w-64" align="end">

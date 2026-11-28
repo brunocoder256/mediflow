@@ -1,6 +1,8 @@
 import { db } from "./db";
 import type { SyncQueueEntry } from "./db";
 import { getSyncOrgId } from "./identity";
+import { isServerReachable, refreshConnectivity } from "./connectivity";
+import { requestBackgroundSync } from "./pwa";
 
 // A queued entry is visible to / replayable under an account when it belongs to
 // that account's organization, or is unowned (pre-scoping legacy row). Entries
@@ -1419,35 +1421,29 @@ export function processSyncQueue(): Promise<{ processed: number; failed: number;
   return syncInFlight;
 }
 
-// Lightweight reachability probe so we don't drain retries against dead WiFi
-// (link up, no Internet) or a down backend.
-async function reachable(): Promise<boolean> {
+// Auto-sync when coming back online (foreground), on tab focus, and when the
+// service worker requests a Background Sync flush.
+export async function scheduleBackgroundSync(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch("/api/health", {
-      cache: "no-store",
-      signal: controller.signal,
-      headers: { "x-mediflow-probe": "1" },
-    });
-    clearTimeout(timer);
-    return res.ok;
+    const pending = await db.syncQueue.where("status").equals("pending").count();
+    if (!pending) return false;
+    return await requestBackgroundSync();
   } catch {
     return false;
   }
 }
 
-// Auto-sync when coming back online (foreground), on tab focus, and when the
-// service worker requests a Background Sync flush.
 export function setupAutoSync(onUpdate?: (result: { processed: number; failed: number; pending: number }) => void) {
   if (typeof window === "undefined") return () => {};
   let running = false;
   const handler = async () => {
     if (running) return;
-    if (!navigator.onLine) return;
+    void scheduleBackgroundSync();
+    if (!navigator.onLine || !isServerReachable()) return;
     running = true;
     try {
-      if (!(await reachable())) return;
+      if (!(await refreshConnectivity())) return;
       const result = await processSyncQueue();
       onUpdate?.(result);
     } finally {

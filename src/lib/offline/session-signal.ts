@@ -14,9 +14,9 @@
 
 const SESSION_LOCAL_KEY = "mediflow_offline_session";
 export const OFFLINE_SESSION_COOKIE = "mediflow_offline_session";
-// Offline access is a shift-length grant: re-enter the passcode daily rather
-// than staying unlocked for a month (stolen/loaned device risk).
-const COOKIE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+// Offline access stays unlocked for a week and is renewed while the app is
+// actively used, so multi-day field work does not get interrupted.
+const COOKIE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface OfflineGrant {
   exp: number;
@@ -46,7 +46,10 @@ export function isOfflineSessionAuthorized(): boolean {
     const raw = window.localStorage.getItem(SESSION_LOCAL_KEY);
     if (!raw) return false;
     // Backwards-compat: legacy value was an ISO timestamp string.
-    if (!raw.startsWith("{")) return true;
+    if (!raw.startsWith("{")) {
+      const granted = Date.parse(raw);
+      return Number.isFinite(granted) && Date.now() - granted < COOKIE_TTL_MS;
+    }
     const grant = JSON.parse(raw) as OfflineGrant;
     if (!grant?.exp || Date.now() > grant.exp) {
       expireOfflineSessionSignal();
@@ -56,6 +59,10 @@ export function isOfflineSessionAuthorized(): boolean {
   } catch {
     return false;
   }
+}
+
+export function renewOfflineSessionSignal(): void {
+  if (isOfflineSessionAuthorized()) authorizeOfflineSessionSignal();
 }
 
 export function expireOfflineSessionSignal(): void {

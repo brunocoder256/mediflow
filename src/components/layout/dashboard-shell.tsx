@@ -7,8 +7,10 @@ import { MobileNav } from "@/components/layout/mobile-nav";
 import { BranchProvider } from "@/hooks/branch-context";
 import { PreferencesProvider } from "@/hooks/preferences-context";
 import { ConfirmProvider } from "@/hooks/use-confirm";
+import { PwaRuntime } from "@/components/layout/pwa-runtime";
 import { setupAutoSync } from "@/lib/offline/sync";
 import { invalidateCache } from "@/lib/offline/cached-fetch";
+import { isServerReachable, subscribeConnectivity } from "@/lib/offline/connectivity";
 import { tryRestoreServerSession } from "@/lib/offline/reauth";
 import { isOfflineSessionAuthorized } from "@/lib/offline/session-signal";
 import { createBrowserClient } from "@/lib/supabase/client";
@@ -33,7 +35,7 @@ export default function DashboardShell({
   React.useEffect(() => {
     let cancelled = false;
     const verify = async () => {
-      if (typeof navigator === "undefined" || navigator.onLine) return;
+      if (typeof navigator === "undefined" || isServerReachable()) return;
       if (isOfflineSessionAuthorized()) return;
       try {
         const supabase = createBrowserClient();
@@ -45,10 +47,10 @@ export default function DashboardShell({
       if (!cancelled) router.replace("/auth/login");
     };
     void verify();
-    window.addEventListener("offline", verify);
+    const unsubscribe = subscribeConnectivity(() => void verify());
     return () => {
       cancelled = true;
-      window.removeEventListener("offline", verify);
+      unsubscribe();
     };
   }, [router]);
 
@@ -92,6 +94,7 @@ export default function DashboardShell({
     <BranchProvider>
       <PreferencesProvider>
         <ConfirmProvider>
+          <PwaRuntime />
           <div className="flex h-screen overflow-hidden bg-background">
             {/* Desktop Sidebar */}
             <Sidebar collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
