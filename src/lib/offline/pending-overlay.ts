@@ -428,41 +428,47 @@ const pendingSalesQuery = () =>
     .filter((e) => e.table_name === "sales")
     .toArray();
 
+const allCachedProductsQuery = () => db.cachedProducts.toArray();
+
 export function usePendingSales(): PendingSaleRow[] {
   const rows = useLiveRows(pendingSalesQuery);
-  return React.useMemo(
-    () =>
-      rows
-        .map((q: any): PendingSaleRow | null => {
-          if (!q) return null;
-          const p = q.payload ?? {};
-          const payments: any[] = Array.isArray(p.payments) ? p.payments : [];
-          const total = payments.reduce((s: number, pm: any) => s + Number(pm.amount ?? 0), 0);
-          return {
-            id: q.id,
-            operation_id: q.operation_id ?? null,
-            sale_number: "PENDING…",
-            sold_at: p.sold_at ?? q.created_at ?? new Date().toISOString(),
-            cashier_id: "",
-            customer_id: p.customer_id ?? null,
-            total,
-            subtotal: total,
-            discount: 0,
-            tax: 0,
-            status: "PENDING_SYNC",
-            branch_id: p.branch_id ?? "",
-            sale_items: Array.isArray(p.items) ? p.items : [],
-            payments: payments.map((pm: any) => ({
-              payment_method: pm.method ?? "CASH",
-              amount: Number(pm.amount ?? 0),
-              reference: pm.reference,
-            })),
-            pendingSync: true,
-          };
-        })
-        .filter((r): r is PendingSaleRow => !!r),
-    [rows]
-  );
+  const cachedProducts = useLiveRows(allCachedProductsQuery);
+  return React.useMemo(() => {
+    const namesById = new Map(cachedProducts.map((p: any) => [p.id, p.name]));
+    return rows
+      .map((q: any): PendingSaleRow | null => {
+        if (!q) return null;
+        const p = q.payload ?? {};
+        const payments: any[] = Array.isArray(p.payments) ? p.payments : [];
+        const total = payments.reduce((s: number, pm: any) => s + Number(pm.amount ?? 0), 0);
+        const saleItems = (Array.isArray(p.items) ? p.items : []).map((it: any) => {
+          const name = it.name ?? (it.product_id ? namesById.get(it.product_id) : undefined);
+          return name ? { ...it, products: it.products ?? { name } } : it;
+        });
+        return {
+          id: q.id,
+          operation_id: q.operation_id ?? null,
+          sale_number: "PENDING…",
+          sold_at: p.sold_at ?? q.created_at ?? new Date().toISOString(),
+          cashier_id: "",
+          customer_id: p.customer_id ?? null,
+          total,
+          subtotal: total,
+          discount: 0,
+          tax: 0,
+          status: "PENDING_SYNC",
+          branch_id: p.branch_id ?? "",
+          sale_items: saleItems,
+          payments: payments.map((pm: any) => ({
+            payment_method: pm.method ?? "CASH",
+            amount: Number(pm.amount ?? 0),
+            reference: pm.reference,
+          })),
+          pendingSync: true,
+        };
+      })
+      .filter((r): r is PendingSaleRow => !!r);
+  }, [rows, cachedProducts]);
 }
 
 // ---------------------------------------------------------------------------

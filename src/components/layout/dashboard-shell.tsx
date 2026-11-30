@@ -8,6 +8,7 @@ import { BranchProvider } from "@/hooks/branch-context";
 import { PreferencesProvider } from "@/hooks/preferences-context";
 import { ConfirmProvider } from "@/hooks/use-confirm";
 import { PwaRuntime } from "@/components/layout/pwa-runtime";
+import { PushOptInBanner } from "@/components/layout/push-opt-in-banner";
 import { setupAutoSync } from "@/lib/offline/sync";
 import { invalidateCache } from "@/lib/offline/cached-fetch";
 import { isServerReachable, subscribeConnectivity } from "@/lib/offline/connectivity";
@@ -95,6 +96,7 @@ export default function DashboardShell({
       <PreferencesProvider>
         <ConfirmProvider>
           <PwaRuntime />
+          <PushOptInBanner />
           <div className="flex h-screen overflow-hidden bg-background">
             {/* Desktop Sidebar */}
             <Sidebar collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />

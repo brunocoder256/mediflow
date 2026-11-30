@@ -1,6 +1,8 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import { getSalesList, getSaleById, submitBill, completeBillPayment, cancelBill, confirmHandover } from '@/lib/services/sales';
 import { createSaleTransaction } from '@/lib/services/pos';
+import { notifySaleCreated } from '@/lib/services/notifications';
+import { dispatchPendingPushNotifications } from '@/lib/push';
 import { sanitizeError } from '@/lib/security';
 import { z } from 'zod/v4';
 
@@ -109,6 +111,18 @@ const ConfirmHandoverSchema = z.object({
   sale_id: z.string().uuid()
 });
 
+function broadcastSale(saleId?: string | null): void {
+  if (!saleId) return;
+  after(async () => {
+    try {
+      const created = await notifySaleCreated(saleId);
+      if (created > 0) await dispatchPendingPushNotifications();
+    } catch {
+      // Notification failures must never fail a completed sale.
+    }
+  });
+}
+
 export async function POST(request: Request){
   try{
     const body = await request.json();
@@ -139,6 +153,7 @@ export async function POST(request: Request){
         payment_operation_id: parsed.payment_operation_id
       });
       if((result as any).duplicate) return NextResponse.json({ ...result, message: 'Payment already processed' }, { status: 200 });
+      broadcastSale(parsed.sale_id);
       return NextResponse.json(result, { status: 201 });
     }
     if(body.action === 'cancel_bill'){
@@ -162,6 +177,7 @@ export async function POST(request: Request){
       sold_at: parsed.sold_at
     });
     if((result as any).duplicate) return NextResponse.json({ ...result, message: 'Duplicate operation - returned existing' }, { status: 200 });
+    broadcastSale((result as any)?.sale?.id);
     return NextResponse.json(result, { status: 201 });
   }catch(e:any){
     console.error('[sales] POST error:', e?.message);

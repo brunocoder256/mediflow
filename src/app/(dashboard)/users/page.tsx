@@ -859,6 +859,8 @@ function UserDetail({
   const [roleId, setRoleId] = React.useState("");
   const [branchIds, setBranchIds] = React.useState<string[]>([]);
   const [defaultBranch, setDefaultBranch] = React.useState("");
+  const [permissionCatalog, setPermissionCatalog] = React.useState<Array<{ id: string; code: string; name: string; description?: string | null }>>([]);
+  const [permissionOverrides, setPermissionOverrides] = React.useState<Record<string, "grant" | "deny">>({});
   const { toast } = useToast();
 
   const load = React.useCallback(async () => {
@@ -871,6 +873,7 @@ function UserDetail({
       setRoleId(j.role_ids?.[0] ?? "");
       setBranchIds(j.branch_ids ?? []);
       setDefaultBranch(j.default_branch_id ?? "");
+      setPermissionOverrides(j.permission_overrides ?? {});
     } catch (e: any) {
       toast({ title: "Error", description: e.message, variant: "error" });
     }
@@ -881,11 +884,34 @@ function UserDetail({
     load();
   }, [load]);
 
+  React.useEffect(() => {
+    let active = true;
+    fetch("/api/permissions")
+      .then((r) => r.json())
+      .then((rows) => {
+        if (active && Array.isArray(rows)) setPermissionCatalog(rows);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const saveAccess = async () => {
     const ok = await onPatch(userId, {
       role_id: roleId || null,
       branch_ids: branchIds,
       default_branch_id: defaultBranch || branchIds[0] || null,
+    });
+    if (ok) {
+      onRefresh();
+      load();
+    }
+  };
+
+  const savePermissions = async () => {
+    const ok = await onPatch(userId, {
+      permission_overrides: Object.entries(permissionOverrides).map(([code, effect]) => ({ code, effect })),
     });
     if (ok) {
       onRefresh();
@@ -901,6 +927,16 @@ function UserDetail({
       </div>
     );
   }
+
+  const rolePermissions = new Set<string>(detail.role_permissions ?? []);
+  const canManagePermissions = Boolean(detail.can_manage_permissions);
+  const setOverride = (code: string, value: string) =>
+    setPermissionOverrides((prev) => {
+      const next = { ...prev };
+      if (value === "inherit") delete next[code];
+      else next[code] = value as "grant" | "deny";
+      return next;
+    });
 
   return (
     <div className="space-y-4">
@@ -1005,19 +1041,66 @@ function UserDetail({
           </Button>
         </TabsContent>
 
-        <TabsContent value="permissions" className="pt-2">
-          <p className="text-sm text-muted-foreground mb-2">Effective permissions from role (+ overrides).</p>
-          <div className="flex flex-wrap gap-1 max-h-48 overflow-y-auto">
-            {(detail.permissions ?? []).length === 0 ? (
-              <span className="text-sm text-muted-foreground">No permissions</span>
-            ) : (
-              detail.permissions.map((p: string) => (
-                <Badge key={p} variant="outline" className="font-mono text-xs">
-                  {p}
-                </Badge>
-              ))
+        <TabsContent value="permissions" className="space-y-3 pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-muted-foreground">
+              Effective permissions from role (+ overrides). Choose <span className="font-medium">Inherit</span> to remove an override.
+            </p>
+            {canManagePermissions && (
+              <Button size="sm" loading={saving} loadingLabel="Saving..." onClick={savePermissions}>
+                Save permissions
+              </Button>
             )}
           </div>
+          {canManagePermissions && Object.keys(permissionOverrides).length > 0 && (
+            <Button variant="ghost" size="sm" onClick={() => setPermissionOverrides({})}>
+              Reset overrides
+            </Button>
+          )}
+          {permissionCatalog.length === 0 ? (
+            <div className="flex flex-wrap gap-1 max-h-48 overflow-y-auto">
+              {(detail.permissions ?? []).length === 0 ? (
+                <span className="text-sm text-muted-foreground">No permissions</span>
+              ) : (
+                detail.permissions.map((p: string) => (
+                  <Badge key={p} variant="outline" className="font-mono text-xs">
+                    {p}
+                  </Badge>
+                ))
+              )}
+            </div>
+          ) : (
+            <div className="max-h-96 divide-y overflow-y-auto rounded-md border">
+              {permissionCatalog.map((p) => {
+                const override = permissionOverrides[p.code];
+                const allowed = override === "grant" ? true : override === "deny" ? false : rolePermissions.has(p.code);
+                return (
+                  <div key={p.id} className="flex items-center justify-between gap-3 p-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-medium">{p.name}</div>
+                      <div className="font-mono text-xs text-muted-foreground">{p.code}</div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Badge variant={allowed ? "success" : "outline"} className="font-mono text-[10px]">
+                        {allowed ? "Allowed" : "Denied"}
+                      </Badge>
+                      <Select
+                        aria-label={`${p.name} override`}
+                        className="h-8 w-[104px] text-xs"
+                        value={override ?? "inherit"}
+                        disabled={!canManagePermissions}
+                        onChange={(e) => setOverride(p.code, e.target.value)}
+                      >
+                        <option value="inherit">Inherit</option>
+                        <option value="grant">Grant</option>
+                        <option value="deny">Deny</option>
+                      </Select>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </TabsContent>
 
         <TabsContent value="activity" className="pt-2">

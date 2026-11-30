@@ -116,6 +116,77 @@ export async function syncInventoryNotifications(orgId: string, branchId?: strin
   return inserted;
 }
 
+/** Create a sale alert for the cashier and org managers, deduplicated per sale. */
+export async function notifySaleCreated(saleId: string): Promise<number> {
+  const admin = createAdminSupabaseClient();
+  const { data: sale, error: saleError } = await admin
+    .from("sales")
+    .select("id, sale_number, total, organization_id, branch_id, cashier_id, sale_items(product_id, quantity, products(name))")
+    .eq("id", saleId)
+    .maybeSingle();
+  if (saleError || !sale) return 0;
+
+  const productNames = [...new Set(
+    ((sale as any).sale_items ?? [])
+      .map((it: any) => it.products?.name)
+      .filter(Boolean),
+  )] as string[];
+  const shown = productNames.slice(0, 3).join(", ");
+  const extra = productNames.length > 3 ? ` +${productNames.length - 3} more` : "";
+  const title = `New sale ${(sale as any).sale_number}`;
+  const message = `${shown || "Sale items"}${extra} • UGX ${Number((sale as any).total).toLocaleString("en-UG")}`;
+
+  const { data: profiles } = await admin
+    .from("profiles")
+    .select("id, full_name")
+    .eq("organization_id", (sale as any).organization_id)
+    .eq("is_active", true);
+
+  const managerIds = new Set<string>();
+  try {
+    const { data: roleRows } = await admin
+      .from("user_roles")
+      .select("user_id, roles!inner(name)")
+      .in("roles.name", ["Owner", "Administrator", "Manager", "Branch Manager"]);
+    for (const row of (roleRows ?? []) as any[]) managerIds.add(row.user_id);
+  } catch {
+    // If role lookup is unavailable, the cashier still receives the alert.
+  }
+
+  const recipients = ((profiles ?? []) as any[]).filter(
+    (p) => p.id === (sale as any).cashier_id || managerIds.has(p.id),
+  );
+  if (!recipients.length) return 0;
+
+  const { data: existing } = await admin
+    .from("notifications")
+    .select("user_id")
+    .eq("type", "sale_created")
+    .eq("title", title)
+    .in("user_id", recipients.map((p) => p.id));
+  const already = new Set(((existing ?? []) as any[]).map((n) => n.user_id));
+  const rows = recipients
+    .filter((p) => !already.has(p.id))
+    .map((p) => ({
+      organization_id: (sale as any).organization_id,
+      user_id: p.id,
+      type: "sale_created",
+      title,
+      message,
+      link_url: `/sales?id=${saleId}`,
+    }));
+  if (!rows.length) return 0;
+
+  const { error } = await admin.from("notifications").insert(rows);
+  if (error && /link_url/i.test(error.message)) {
+    const { error: fallbackError } = await admin
+      .from("notifications")
+      .insert(rows.map(({ link_url: _linkUrl, ...rest }) => rest));
+    return fallbackError ? 0 : rows.length;
+  }
+  return error ? 0 : rows.length;
+}
+
 export async function getNotificationsForUser(userId: string, limit = 50) {
   const sb: any = await getSB();
   const { data, error } = await sb

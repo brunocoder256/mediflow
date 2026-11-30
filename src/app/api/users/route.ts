@@ -61,6 +61,31 @@ export async function GET(req: Request) {
       const { data: urs } = await sb.from('user_roles').select('role_id, branch_id, roles(id, name)').eq('user_id', detailId);
       const { data: ubs } = await sb.from('user_branches').select('branch_id, is_default, branches(id, name, code)').eq('user_id', detailId);
       const perms = await getEffectivePermissions(sb, detailId, actor.profile.organization_id);
+      const roleIds = (urs ?? []).map((u: any) => u.role_id).filter(Boolean);
+      const rolePermRows = roleIds.length
+        ? (await sb.from('role_permissions').select('permissions(code)').in('role_id', roleIds)).data ?? []
+        : [];
+      const rolePermissions = [...new Set(rolePermRows.map((r: any) => r.permissions?.code).filter(Boolean))];
+
+      let overrideSource: any = sb;
+      try {
+        overrideSource = createAdminSupabaseClient();
+      } catch {
+        overrideSource = sb;
+      }
+      const { data: overrideRows } = await overrideSource
+        .from('user_permission_overrides')
+        .select('effect, permissions(code)')
+        .eq('user_id', detailId);
+      const permissionOverrides: Record<string, 'grant' | 'deny'> = {};
+      for (const row of overrideRows ?? []) {
+        const code = (row as any).permissions?.code;
+        if (code && (row.effect === 'grant' || row.effect === 'deny')) permissionOverrides[code] = row.effect;
+      }
+
+      const canManagePermissions =
+        (await hasPermission(sb, actor.profile.id, actor.profile.organization_id, 'users.manage_permissions')) ||
+        (await hasPermission(sb, actor.profile.id, actor.profile.organization_id, 'users.manage'));
       const { data: activity } = await sb
         .from('audit_logs')
         .select('id, action, entity_type, entity_id, old_values, new_values, created_at, user_id')
@@ -81,6 +106,9 @@ export async function GET(req: Request) {
         })),
         branch_ids: (ubs ?? []).map((b: any) => b.branch_id),
         permissions: [...perms],
+        role_permissions: rolePermissions,
+        permission_overrides: permissionOverrides,
+        can_manage_permissions: canManagePermissions,
         activity: activity ?? [],
       });
     }
@@ -329,6 +357,9 @@ export async function PATCH(req: Request) {
     const canManageRoles =
       (await hasPermission(sb, actor.profile.id, actor.profile.organization_id, 'users.manage_roles')) ||
       (await hasPermission(sb, actor.profile.id, actor.profile.organization_id, 'users.manage'));
+    const canManagePermissions =
+      (await hasPermission(sb, actor.profile.id, actor.profile.organization_id, 'users.manage_permissions')) ||
+      (await hasPermission(sb, actor.profile.id, actor.profile.organization_id, 'users.manage'));
 
     if (!canEdit && !(body.status !== undefined && canDeactivate)) {
       return NextResponse.json({ error: 'Forbidden: insufficient permissions' }, { status: 403 });
@@ -337,6 +368,33 @@ export async function PATCH(req: Request) {
     // Self-edit: never allow privilege escalation
     if (isSelf && (body.role_id !== undefined || body.branch_ids !== undefined || body.permission_overrides !== undefined)) {
       return NextResponse.json({ error: 'You cannot change your own role, branches, or permission overrides' }, { status: 403 });
+    }
+
+    const normalizedOverrides = new Map<string, 'grant' | 'deny' | null>();
+    if (body.permission_overrides !== undefined) {
+      if (!canManagePermissions) {
+        return NextResponse.json({ error: 'Forbidden: manage_permissions permission required' }, { status: 403 });
+      }
+      if (!Array.isArray(body.permission_overrides)) {
+        return NextResponse.json({ error: 'permission_overrides must be an array' }, { status: 400 });
+      }
+      for (const item of body.permission_overrides) {
+        const code = typeof item?.code === 'string' ? item.code.trim() : '';
+        const effect = item?.effect;
+        if (!code || (effect !== 'grant' && effect !== 'deny' && effect !== null && effect !== 'inherit')) {
+          return NextResponse.json({ error: 'Invalid permission override' }, { status: 400 });
+        }
+        normalizedOverrides.set(code, effect === 'inherit' ? null : effect);
+      }
+    }
+
+    const adminPermissionCodes = new Set(['users.manage', 'users.manage_roles', 'users.manage_permissions']);
+    const targetIsLastAdmin = await isLastAdmin(admin, actor.profile.organization_id, id);
+    if (
+      targetIsLastAdmin &&
+      [...normalizedOverrides.entries()].some(([code, effect]) => effect === 'deny' && adminPermissionCodes.has(code))
+    ) {
+      return NextResponse.json({ error: 'Cannot remove user-management permissions from the last administrator' }, { status: 403 });
     }
 
     const updates: Record<string, unknown> = {};
@@ -374,6 +432,15 @@ export async function PATCH(req: Request) {
 
     if (body.role_id !== undefined) {
       if (!canManageRoles) return NextResponse.json({ error: 'Forbidden: manage_roles permission required' }, { status: 403 });
+      if (targetIsLastAdmin) {
+        const rolePermRows = body.role_id
+          ? (await admin.from('role_permissions').select('permissions(code)').eq('role_id', body.role_id)).data ?? []
+          : [];
+        const keepsAdminAccess = rolePermRows.some((r: any) => adminPermissionCodes.has(r.permissions?.code));
+        if (!keepsAdminAccess) {
+          return NextResponse.json({ error: 'Cannot remove administrator access from the last administrator' }, { status: 403 });
+        }
+      }
       await admin.from('user_roles').delete().eq('user_id', id);
       if (body.role_id) {
         const def = body.default_branch_id ?? existing.default_branch_id ?? null;
@@ -388,6 +455,76 @@ export async function PATCH(req: Request) {
       const roleId = body.role_id ?? (await admin.from('user_roles').select('role_id').eq('user_id', id).limit(1).maybeSingle()).data?.role_id;
       const def = await syncUserBranches(admin, id, body.branch_ids, body.default_branch_id ?? existing.default_branch_id, roleId);
       if (def) updates.default_branch_id = def;
+    }
+
+    let auditPermissionOverrides: Record<string, string> | null = null;
+    if (body.permission_overrides !== undefined) {
+      const codes = [...normalizedOverrides.keys()];
+      const permissionIds = new Map<string, string>();
+      if (codes.length > 0) {
+        const { data: permissionRows, error: permissionError } = await admin
+          .from('permissions')
+          .select('id, code')
+          .in('code', codes);
+        if (permissionError) throw new Error(permissionError.message);
+        for (const row of permissionRows ?? []) permissionIds.set(row.code, row.id);
+        if (permissionIds.size !== codes.length) {
+          return NextResponse.json({ error: 'Unknown permission code' }, { status: 400 });
+        }
+      }
+
+      const { data: existingOverrideRows, error: overrideReadError } = await admin
+        .from('user_permission_overrides')
+        .select('effect, permissions(code)')
+        .eq('user_id', id);
+      if (overrideReadError) throw new Error(overrideReadError.message);
+      const oldOverrides: Record<string, string> = {};
+      for (const row of existingOverrideRows ?? []) {
+        const code = (row as any).permissions?.code;
+        if (code) oldOverrides[code] = row.effect;
+      }
+
+      const removesLastAdminGrant =
+        (codes.length === 0 &&
+          Object.entries(oldOverrides).some(([code, effect]) => effect === 'grant' && adminPermissionCodes.has(code))) ||
+        [...normalizedOverrides.entries()].some(
+          ([code, effect]) =>
+            adminPermissionCodes.has(code) && (effect === 'deny' || (effect === null && oldOverrides[code] === 'grant')),
+        );
+      if (targetIsLastAdmin && removesLastAdminGrant) {
+        return NextResponse.json({ error: 'Cannot remove user-management permissions from the last administrator' }, { status: 403 });
+      }
+
+      auditPermissionOverrides = {};
+      if (codes.length === 0) {
+        const { error: clearError } = await admin.from('user_permission_overrides').delete().eq('user_id', id);
+        if (clearError) throw new Error(clearError.message);
+      } else {
+        for (const [code, effect] of normalizedOverrides) {
+          const permissionId = permissionIds.get(code);
+          if (!permissionId) continue;
+          await admin.from('user_permission_overrides').delete().eq('user_id', id).eq('permission_id', permissionId);
+          if (effect) {
+            const { error: overrideWriteError } = await admin
+              .from('user_permission_overrides')
+              .insert({ user_id: id, permission_id: permissionId, effect });
+            if (overrideWriteError) throw new Error(overrideWriteError.message);
+            auditPermissionOverrides[code] = effect;
+          } else {
+            auditPermissionOverrides[code] = 'inherit';
+          }
+        }
+      }
+
+      await writeAudit(admin, {
+        organizationId: actor.profile.organization_id,
+        actorProfileId: actor.profile.id,
+        action: 'USER_PERMISSIONS_EDITED',
+        entityType: 'profiles',
+        entityId: id,
+        oldValues: oldOverrides,
+        newValues: auditPermissionOverrides,
+      });
     }
 
     if (Object.keys(updates).length > 0) {
@@ -407,7 +544,12 @@ export async function PATCH(req: Request) {
         full_name: existing.full_name,
         default_branch_id: existing.default_branch_id,
       },
-      newValues: { ...updates, role_id: body.role_id, branch_ids: body.branch_ids },
+      newValues: {
+        ...updates,
+        role_id: body.role_id,
+        branch_ids: body.branch_ids,
+        ...(auditPermissionOverrides ? { permission_overrides: auditPermissionOverrides } : {}),
+      },
     });
 
     const { data: refreshed } = await admin.from('profiles').select('*').eq('id', id).single();

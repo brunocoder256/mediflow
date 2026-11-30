@@ -27,6 +27,17 @@ type Sale = { id:string; sale_number:string; sold_at:string; cashier_id:string; 
 
 function formatUGX(n:number){ return `UGX ${Number(n).toLocaleString('en-UG')}`; }
 
+function soldProductNames(sale:any): string[]{
+  const names=(sale?.sale_items??[]).map((it:any)=> it.products?.name ?? it.name ?? (it.product_id ? String(it.product_id).slice(0,8) : '')).filter(Boolean);
+  return [...new Set(names)] as string[];
+}
+
+function productLabel(sale:any): string{
+  const names=soldProductNames(sale);
+  if(!names.length) return '—';
+  return names.length===1 ? names[0] : `${names[0]} +${names.length-1} more`;
+}
+
 function statusBadge(s:string){
   const v=s?.toUpperCase();
   if(v==='PENDING_SYNC') return <Badge variant="warning">Pending Sync</Badge>;
@@ -220,11 +231,11 @@ export default function SalesPage(){
   const exportSales=(fmt:'csv'|'print')=>{
     const rows=sales as any[];
     if(fmt==='print'){
-      const html=`<html><head><title>Sales</title><style>table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:6px;font-size:11px}th{background:#f3f4f6}</style></head><body><h2>MediFlow IQ Sales — ${new Date().toLocaleDateString()}</h2><p>Total ${rows.length} • Branch ${branchFilter}</p><table><thead><tr><th>Sale #</th><th>Date</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th></tr></thead><tbody>${rows.map((r:any)=>`<tr><td>${r.sale_number}</td><td>${new Date(r.sold_at).toLocaleString()}</td><td>${r.customers?.name ?? 'Walk-in'}</td><td>${(r.sale_items??[]).length || '-'}</td><td>UGX ${Number(r.total).toLocaleString()}</td><td>${r.status}</td></tr>`).join('')}</tbody></table></body></html>`;
+      const html=`<html><head><title>Sales</title><style>table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:6px;font-size:11px}th{background:#f3f4f6}</style></head><body><h2>MediFlow IQ Sales — ${new Date().toLocaleDateString()}</h2><p>Total ${rows.length} • Branch ${branchFilter}</p><table><thead><tr><th>Sale #</th><th>Product(s) Sold</th><th>Date</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th></tr></thead><tbody>${rows.map((r:any)=>`<tr><td>${r.sale_number}</td><td>${soldProductNames(r).join(', ') || '-'}</td><td>${new Date(r.sold_at).toLocaleString()}</td><td>${r.customers?.name ?? 'Walk-in'}</td><td>${(r.sale_items??[]).length || '-'}</td><td>UGX ${Number(r.total).toLocaleString()}</td><td>${r.status}</td></tr>`).join('')}</tbody></table></body></html>`;
       const w=window.open('','_blank'); if(w){ w.document.write(html); w.document.close(); w.print(); } return;
     }
-    const header=["Sale #","Date","Customer","Cashier","Branch","Items","Total","Status"].join(",");
-    const lines=rows.map((r:any)=>[r.sale_number, new Date(r.sold_at).toLocaleString(), r.customers?.name??'Walk-in', r.profiles?.full_name?? r.cashier_id?.slice(0,8), r.branch_id?.slice(0,6), (r.sale_items??[]).length, r.total, r.status].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(","));
+    const header=["Sale #","Product(s) Sold","Date","Customer","Cashier","Branch","Items","Total","Status"].join(",");
+    const lines=rows.map((r:any)=>[r.sale_number, soldProductNames(r).join(', '), new Date(r.sold_at).toLocaleString(), r.customers?.name??'Walk-in', r.profiles?.full_name?? r.cashier_id?.slice(0,8), r.branch_id?.slice(0,6), (r.sale_items??[]).length, r.total, r.status].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(","));
     const csv=[header,...lines].join("\n"); const blob=new Blob([csv],{type:'text/csv'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=`sales_${new Date().toISOString().slice(0,10)}.csv`; a.click();
   };
 
@@ -288,11 +299,12 @@ export default function SalesPage(){
         : displaySales.length===0 ? <EmptyState icon={ShoppingCart} title="No sales found" description="Try adjusting search or date range. POS sales appear here after completion." action={<Button variant="outline" size="sm" onClick={()=>window.location.href='/pos'}>Go to POS</Button>}/>
         : <>
           <div className="hidden lg:block overflow-x-auto">
-            <Table><TableHeader><TableRow><TableHead>Sale #</TableHead><TableHead>Date</TableHead><TableHead>Customer</TableHead><TableHead className="text-center">Items</TableHead><TableHead className="text-right">Total</TableHead><TableHead>Payment</TableHead><TableHead>Status</TableHead><TableHead>Cashier</TableHead><TableHead>Branch</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
+            <Table><TableHeader><TableRow><TableHead>Sale #</TableHead><TableHead>Product(s) Sold</TableHead><TableHead>Date</TableHead><TableHead>Customer</TableHead><TableHead className="text-center">Items</TableHead><TableHead className="text-right">Total</TableHead><TableHead>Payment</TableHead><TableHead>Status</TableHead><TableHead>Cashier</TableHead><TableHead>Branch</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
             <TableBody>
               {displaySales.map(s=>(
                 <TableRow key={s.id} className="hover:bg-muted/40 cursor-pointer" onClick={()=>openDetail(s.id)}>
                   <TableCell className="font-mono text-xs font-medium">{s.sale_number}<div className="text-[10px] text-muted-foreground">{s.id.slice(0,6)}</div></TableCell>
+                  <TableCell className="text-xs max-w-[220px]" title={soldProductNames(s).join(', ')}><span className="block truncate font-medium">{productLabel(s)}</span>{soldProductNames(s).length>1 && <div className="text-[10px] text-muted-foreground">{soldProductNames(s).length} lines</div>}</TableCell>
                   <TableCell className="text-xs">{new Date(s.sold_at).toLocaleString()}</TableCell>
                   <TableCell className="text-xs">{s.customers?.name ?? 'Walk-in'}<div className="text-[10px] text-muted-foreground">{s.customers?.phone ?? ''}</div></TableCell>
                   <TableCell className="text-center text-xs">{(s as any).sale_items?.length ?? '-'}</TableCell>
@@ -318,6 +330,7 @@ export default function SalesPage(){
             {displaySales.map(s=>(
               <Card key={s.id} className="cursor-pointer" onClick={()=>openDetail(s.id)}><CardContent className="p-3 space-y-2">
                 <div className="flex justify-between"><span className="font-mono text-xs">{s.sale_number}</span>{statusBadge(s.status)}</div>
+                <div className="text-xs font-medium truncate" title={soldProductNames(s).join(', ')}>{productLabel(s)}</div>
                 <div className="flex justify-between text-xs"><span>{new Date(s.sold_at).toLocaleDateString()} • {s.customers?.name ?? 'Walk-in'}</span><span className="font-bold">{formatUGX(Number(s.total))}</span></div>
                 <div className="text-xs text-muted-foreground">{(s as any).sale_items?.length ?? 0} items • {(s as any).profiles?.full_name ?? (s.cashier_id ? s.cashier_id.slice(0,8) : '—')} • {branches.find(b=>b.id===s.branch_id)?.code ?? ''}</div>
                 <div className="flex gap-1" onClick={e=>e.stopPropagation()}>
@@ -354,6 +367,7 @@ export default function SalesPage(){
               <div className="grid md:grid-cols-2 gap-4">
                 <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Summary</CardTitle></CardHeader><CardContent className="text-sm space-y-1">
                   <div className="flex justify-between"><span>Sale #</span><span className="font-mono">{detail.sale_number}</span></div>
+                  <div className="flex justify-between gap-2"><span>Product(s) Sold</span><span className="text-right max-w-[220px] truncate" title={soldProductNames(detail).join(', ')}>{productLabel(detail)}</span></div>
                   <div className="flex justify-between"><span>Date</span><span>{new Date(detail.sold_at).toLocaleString()}</span></div>
                   <div className="flex justify-between"><span>Cashier</span><span>{detail.profiles?.full_name ?? (detail.cashier_id ? detail.cashier_id.slice(0,8) : '—')}</span></div>
                   <div className="flex justify-between"><span>Branch</span><span>{branches.find(b=>b.id===detail.branch_id)?.name ?? detail.branch_id?.slice(0,8)}</span></div>

@@ -67,13 +67,14 @@ export async function dispatchPendingPushNotifications(limit = 50): Promise<numb
     title: string;
     message: string;
     type: string;
+    link_url?: string | null;
     created_at: string;
   }>) {
     const result = await sendPushToUser(notification.user_id, {
       title: notification.title,
       body: notification.message,
       type: notification.type,
-      url: "/dashboard",
+      url: notification.link_url ?? "/dashboard",
     });
     delivered += result;
   }

@@ -106,4 +106,44 @@ self.addEventListener("sync", (event) => {
   );
 });
 
+type PushMessage = { title?: string; body?: string; type?: string; url?: string };
+
+self.addEventListener("push", (event) => {
+  let message: PushMessage = {};
+  if (event.data) {
+    try {
+      message = event.data.json() as PushMessage;
+    } catch {
+      message = { body: event.data.text() };
+    }
+  }
+  const url = message.url ?? "/dashboard";
+  event.waitUntil(
+    self.registration.showNotification(message.title ?? "MediFlow IQ", {
+      body: message.body ?? "You have a new alert.",
+      icon: "/icon-192.png",
+      badge: "/icon-32.png",
+      tag: `mediflow-${message.type ?? "alert"}`,
+      data: { url },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const data = event.notification.data as { url?: string } | undefined;
+  const target = new URL(data?.url ?? "/dashboard", self.location.origin).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clients) => {
+      const client = (clients as WindowClient[]).find((c) => c.url.startsWith(self.location.origin));
+      if (client) {
+        await client.focus();
+        await client.navigate(target);
+        return;
+      }
+      if (self.clients.openWindow) await self.clients.openWindow(target);
+    }),
+  );
+});
+
 serwist.addEventListeners();
