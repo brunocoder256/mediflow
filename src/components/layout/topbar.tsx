@@ -33,15 +33,17 @@ import {
   WifiOff,
   ChevronsUpDown,
   LogOut,
+  Search,
 } from "lucide-react";
 
 interface TopbarProps {
   onMenuClick: () => void;
   title?: string;
   children?: React.ReactNode;
+  onOpenCommandPalette?: () => void;
 }
 
-export function Topbar({ onMenuClick, title, children }: TopbarProps) {
+export function Topbar({ onMenuClick, title, children, onOpenCommandPalette }: TopbarProps) {
   const [user, setUser] = useState<{ name: string; email: string; avatar: string }>({
     name: "User",
     email: "",
@@ -139,6 +141,19 @@ export function Topbar({ onMenuClick, title, children }: TopbarProps) {
               {countryCode}
             </span>
           </div>
+        )}
+
+        {onOpenCommandPalette && (
+          <Button
+            variant="outline"
+            className="hidden h-9 items-center gap-2 lg:flex"
+            onClick={onOpenCommandPalette}
+            title="Quick actions (Ctrl+K)"
+          >
+            <Search className="h-4 w-4" />
+            <span className="text-xs text-muted-foreground">Quick actions</span>
+            <kbd className="rounded border bg-muted px-1 text-[10px] text-muted-foreground">Ctrl K</kbd>
+          </Button>
         )}
 
         {/* Branch Selector — only authorized branches */}

@@ -110,6 +110,12 @@ export function HelpMenu() {
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
+  React.useEffect(() => {
+    const onOpenHelp = () => setOpen(true);
+    window.addEventListener("mediflow:open-help", onOpenHelp);
+    return () => window.removeEventListener("mediflow:open-help", onOpenHelp);
+  }, []);
+
   return (
     <>
       <Button

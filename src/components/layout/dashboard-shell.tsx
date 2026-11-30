@@ -9,6 +9,7 @@ import { PreferencesProvider } from "@/hooks/preferences-context";
 import { ConfirmProvider } from "@/hooks/use-confirm";
 import { PwaRuntime } from "@/components/layout/pwa-runtime";
 import { PushOptInBanner } from "@/components/layout/push-opt-in-banner";
+import { CommandPalette } from "@/components/layout/command-palette";
 import { setupAutoSync } from "@/lib/offline/sync";
 import { invalidateCache } from "@/lib/offline/cached-fetch";
 import { isServerReachable, subscribeConnectivity } from "@/lib/offline/connectivity";
@@ -27,6 +28,7 @@ export default function DashboardShell({
   const router = useRouter();
   const [collapsed, setCollapsed] = React.useState(false);
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = React.useState(false);
 
   // Offline auth guard. The service worker serves cached app-shell HTML when the
   // server is unreachable, so Next middleware NEVER runs offline. Without this
@@ -97,6 +99,7 @@ export default function DashboardShell({
         <ConfirmProvider>
           <PwaRuntime />
           <PushOptInBanner />
+          <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen} />
           <div className="flex h-screen overflow-hidden bg-background">
             {/* Desktop Sidebar */}
             <Sidebar collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
@@ -106,7 +109,7 @@ export default function DashboardShell({
 
             {/* Main Content */}
             <div className="flex flex-1 flex-col overflow-hidden">
-              <Topbar onMenuClick={() => setMobileNavOpen(true)} />
+              <Topbar onMenuClick={() => setMobileNavOpen(true)} onOpenCommandPalette={() => setCommandPaletteOpen(true)} />
               <main className="flex-1 overflow-y-auto p-4 lg:p-6">
                 {children}
               </main>

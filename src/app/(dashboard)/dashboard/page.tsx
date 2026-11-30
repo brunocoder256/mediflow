@@ -7,6 +7,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
 import { UpgradeMenu } from "@/components/layout/upgrade-menu";
+import { TodayWorkspace } from "@/components/layout/today-workspace";
+import { OnboardingChecklist } from "@/components/layout/onboarding-checklist";
 import { StatCard } from "@/components/ui/stat-card";
 import {
   ShoppingCart,
@@ -300,6 +302,13 @@ export default function DashboardPage() {
         <Card><CardContent className="p-4 text-sm text-destructive flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{err}
           <Button variant="outline" size="sm" className="ml-auto" onClick={load}>Retry</Button>
         </CardContent></Card>
+      )}
+
+      {!loading && hasData && (
+        <>
+          <TodayWorkspace data={merged} pendingCount={todayOffsetPending.count} />
+          <OnboardingChecklist data={merged} />
+        </>
       )}
 
       {/* KPI Cards */}
