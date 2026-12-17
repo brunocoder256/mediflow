@@ -16,6 +16,7 @@ import { Search, Download, RefreshCw, AlertTriangle, Clock, XCircle, ArrowUpDown
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { cachedFetch } from "@/lib/offline/cached-fetch";
 import { usePendingStock, usePendingDisposals, useMediflowSynced } from "@/lib/offline/pending-overlay";
+import { getPendingCountByTable } from "@/lib/offline/sync";
 import { rankProducts, type PosSearchable } from "@/lib/pos-search";
 
 type BatchRow = { id:string; product_id:string; branch_id:string; batch_number:string; quantity_available:number; quantity_received:number; purchase_price:number; selling_price:number; expiry_date:string; is_active:boolean; products:{name:string; generic_name?:string; sku?:string; barcode?:string; category_id?:string; reorder_level:number}; branches:{name:string}|null; suppliers?:{name:string}|null };
@@ -319,13 +320,11 @@ export default function InventoryPage() {
   const [pendingAdjustments, setPendingAdjustments] = React.useState(0);
   React.useEffect(()=>{
     (async()=>{
-      const { db } = await import("@/lib/offline/db");
-      const c=await db.syncQueue.where("status").equals("pending").count().catch(()=>0);
+      const c=await getPendingCountByTable("stock_movements");
       setPendingAdjustments(c);
     })();
     const id=setInterval(async()=>{
-      const { db } = await import("@/lib/offline/db");
-      const c=await db.syncQueue.where("status").equals("pending").count().catch(()=>0);
+      const c=await getPendingCountByTable("stock_movements");
       setPendingAdjustments(c);
     },3000);
     return ()=>clearInterval(id);
@@ -500,7 +499,7 @@ export default function InventoryPage() {
         <Button size="sm" onClick={()=>setShowAdjustment(true)}><Plus className="h-4 w-4 mr-2"/>Adjustment</Button>
       </PageHeader>
 
-      {error && <Card><CardContent className="p-4 text-sm text-destructive">Failed to load: {error} <Button variant="link" onClick={fetchData}>Retry</Button></CardContent></Card>}
+      {error && <Card><CardContent className="p-4 text-sm text-amber-700 dark:text-amber-400">We couldn&apos;t refresh inventory right now. <Button variant="link" onClick={fetchData}>Try again</Button></CardContent></Card>}
 
       {/* KPIs */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">

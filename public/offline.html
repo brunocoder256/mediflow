@@ -1,10 +1,10 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0f766e">
-<title>Reconnecting — MediFlow IQ</title>
+<title>Offline — MediFlow IQ</title>
 <style>
   * { box-sizing: border-box; }
   body {
@@ -36,13 +36,14 @@
   <div class="card">
     <div class="logo">MediFlow IQ</div>
     <h1 id="title">You are offline</h1>
-    <p id="msg">Your connection was lost. You can keep using saved pages, or reconnect and come back.</p>
+    <p id="msg">This page isn't saved on this device yet. Reconnect to load it, or open a page you have already used.</p>
 
     <div>
-      <a class="btn" href="/pos">Open POS</a>
-      <a class="btn ghost" href="/dashboard">Dashboard</a>
+      <a class="btn" href="/dashboard">Dashboard</a>
+      <a class="btn ghost" href="/auth/login">Sign in offline</a>
     </div>
     <div>
+      <a class="btn ghost" href="/pos">Open POS</a>
       <a class="btn ghost" href="/inventory">Inventory</a>
       <a class="btn ghost" href="/sync">Sync Center</a>
     </div>
@@ -62,7 +63,7 @@
       } else {
         title.textContent = "You are offline";
         msg.textContent = "Your saved data and offline queue are safe on this device.";
-        status.textContent = "Still offline — you can keep using saved pages.";
+        status.textContent = "Still offline — try a page you have already opened.";
       }
     }
 

@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { PageHeader } from "@/components/ui/page-header";
 import { PushNotificationsCard } from "@/components/push-notifications-card";
-import { Building2, MapPin, Receipt, Save, Plus, Pencil, Trash2, Power, ChevronDown, ChevronUp, Settings2, KeyRound, ShieldCheck, Globe, ShoppingCart, Lock } from "lucide-react";
+import { Building2, MapPin, Receipt, Save, Plus, Pencil, Trash2, Power, ChevronDown, ChevronUp, Settings2, KeyRound, ShieldCheck, Globe, ShoppingCart, Lock, Eye, EyeOff } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useCallback, useEffect, useState } from "react";
 import { COUNTRIES, getCountry } from "@/lib/regions";
@@ -24,14 +24,18 @@ import {
   setPasscode,
   clearPasscode,
 } from "@/lib/passcode";
+import { createBrowserClient } from "@/lib/supabase/client";
 import { cachedFetch } from "@/lib/offline/cached-fetch";
 import { queueSettingsUpdate, queueBranchSave } from "@/lib/offline/sync";
 import { useOnlineStatus } from "@/hooks/use-online-status";
+import { getActiveIdentity } from "@/lib/offline/identity";
 import { CHECKOUT_WORKFLOWS, CHECKOUT_WORKFLOW_LABELS, normalizeCheckoutWorkflow, planAllowsSeparateCheckout, DEFAULT_CHECKOUT_WORKFLOW } from "@/lib/checkout-workflow";
+import { planName } from "@/lib/plans";
 
 type Branch = { id: string; name: string; code: string; phone?: string | null; address?: string | null; is_active: boolean };
 
 export default function SettingsPage(){
+  const identity = getActiveIdentity();
   const [loading,setLoading]=useState(true);
   const [data,setData]=useState<any>(null);
   const [saving,setSaving]=useState(false);
@@ -49,6 +53,15 @@ export default function SettingsPage(){
   const [pcNew,setPcNew]=useState("");
   const [pcConfirm,setPcConfirm]=useState("");
   const [pcBusy,setPcBusy]=useState(false);
+
+  // Account password (self)
+  const [pwCurrent,setPwCurrent]=useState("");
+  const [pwNew,setPwNew]=useState("");
+  const [pwConfirm,setPwConfirm]=useState("");
+  const [pwBusy,setPwBusy]=useState(false);
+  const [showPwCurrent,setShowPwCurrent]=useState(false);
+  const [showPwNew,setShowPwNew]=useState(false);
+  const [showPwConfirm,setShowPwConfirm]=useState(false);
 
   // Branch CRUD
   const [branchDlg,setBranchDlg]=useState<{ open:boolean; editing:Branch|null }>({open:false,editing:null});
@@ -77,7 +90,7 @@ export default function SettingsPage(){
 
   useEffect(()=>{ fetchData(); fetchCapabilities(); },[fetchData,fetchCapabilities]);
 
-  useEffect(()=>{ setPasscodeConfigured(hasPasscode()); },[]);
+  useEffect(()=>{ setPasscodeConfigured(hasPasscode(identity)); },[identity?.auth_user_id,identity?.organization_id,identity?.user_id]);
 
   useEffect(()=>{
     setPrefForm({
@@ -103,7 +116,7 @@ export default function SettingsPage(){
 
   const savePasscode=async()=>{
     if(passcodeMode==="remove"){
-      clearPasscode();
+      clearPasscode(identity);
       setPasscodeConfigured(false);
       setPasscodeMode("none");
       setPcCurrent(""); setPcNew(""); setPcConfirm("");
@@ -120,8 +133,8 @@ export default function SettingsPage(){
       return;
     }
     setPcBusy(true);
-    const email=(data?.user?.email) || (typeof window!=="undefined" ? (window.localStorage.getItem("mediflow_passcode_email")||"") : "") || "";
-    const res=await setPasscode(email, undefined, code);
+    const email=identity?.email || data?.user?.email || "";
+    const res=await setPasscode(email, undefined, code, identity);
     setPcBusy(false);
     if(!res.ok){ toast({title:"Couldn't save passcode",description:res.error,variant:"error"}); return; }
     setPasscodeConfigured(true);
@@ -133,6 +146,49 @@ export default function SettingsPage(){
   const openSet=()=>{ setPcCurrent(""); setPcNew(""); setPcConfirm(""); setPasscodeMode("set"); };
   const openChange=()=>{ setPcCurrent(""); setPcNew(""); setPcConfirm(""); setPasscodeMode("change"); };
   const openRemove=()=>{ setPcCurrent(""); setPcNew(""); setPcConfirm(""); setPasscodeMode("remove"); };
+
+  const changePassword=async()=>{
+    if(!pwCurrent || !pwNew || !pwConfirm){
+      toast({title:"Fill in all password fields", variant:"error"});
+      return;
+    }
+    if(pwNew.length < 8 || !/[a-z]/.test(pwNew) || !/[A-Z]/.test(pwNew) || !/[0-9]/.test(pwNew)){
+      toast({title:"Password must be at least 8 characters and include upper, lower case letters and a number", variant:"error"});
+      return;
+    }
+    if(pwNew!==pwConfirm){
+      toast({title:"New passwords do not match", variant:"error"});
+      return;
+    }
+    if(!isOnline){
+      toast({title:"You're offline", description:"Connect to the internet to change your password.", variant:"error"});
+      return;
+    }
+    setPwBusy(true);
+    try{
+      const supabase=createBrowserClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      const email=user?.email || identity?.email;
+      if(!email){
+        toast({title:"Could not verify your account", variant:"error"});
+        return;
+      }
+      const { error: signInError } = await supabase.auth.signInWithPassword({ email, password: pwCurrent });
+      if(signInError){
+        toast({title:"Current password is incorrect", variant:"error"});
+        return;
+      }
+      const { error } = await supabase.auth.updateUser({ password: pwNew });
+      if(error){
+        toast({title:"Could not change password", description:error.message, variant:"error"});
+        return;
+      }
+      setPwCurrent(""); setPwNew(""); setPwConfirm("");
+      toast({title:"Password changed", description:"Your account password has been updated."});
+    } finally {
+      setPwBusy(false);
+    }
+  };
 
   const saveOrg=async()=>{
     setSaving(true);
@@ -184,7 +240,20 @@ export default function SettingsPage(){
     }finally{ setSaving(false); }
   };
 
-  const openAdd=()=>{ setBForm({name:"",code:"",phone:"",address:"",is_active:true}); setBranchDlg({open:true,editing:null}); };
+  const openAdd=()=>{
+    const tier = String(data?.organization?.plan_tier ?? "starter");
+    const allowed = tier === "enterprise" || branches.length === 0;
+    if (!allowed) {
+      toast({
+        title: "Enterprise plan required",
+        description: `Your ${planName(tier)} plan includes one main branch. Upgrade to Enterprise to add multiple branches.`,
+        variant: "error",
+      });
+      return;
+    }
+    setBForm({name:"",code:"",phone:"",address:"",is_active:true});
+    setBranchDlg({open:true,editing:null});
+  };
   const openEdit=(b:Branch)=>{ setBForm({name:b.name,code:b.code,phone:b.phone??"",address:b.address??"",is_active:b.is_active}); setBranchDlg({open:true,editing:b}); };
 
   const saveBranch=async()=>{
@@ -263,6 +332,8 @@ export default function SettingsPage(){
   if(loading) return <div className="space-y-6">{[...Array(3)].map((_,i)=><Card key={i}><CardHeader><Skeleton className="h-6 w-32"/></CardHeader><CardContent><Skeleton className="h-32 w-full"/></CardContent></Card>)}</div>;
 
   const branches:Branch[] = Array.isArray(data?.branches) ? data.branches : [];
+  const planTier = String(data?.organization?.plan_tier ?? "starter");
+  const canAddBranch = planTier === "enterprise" || branches.length === 0;
 
   const selectedRegion = getCountry(data?.organization?.country);
   const canApplySuggestions = Boolean(
@@ -437,13 +508,63 @@ export default function SettingsPage(){
       </Card>
 
       <Card>
+        <CardHeader className="pb-3">
+          <div>
+            <CardTitle className="text-base flex items-center gap-2"><Lock className="h-4 w-4"/>Account password</CardTitle>
+            <CardDescription>Change the password you use to sign in to your account.</CardDescription>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4 max-w-xl">
+          <div className="space-y-1">
+            <Label>Current password</Label>
+            <div className="relative">
+              <Input type={showPwCurrent ? "text" : "password"} value={pwCurrent} onChange={(e)=>setPwCurrent(e.target.value)} autoComplete="current-password" className="pr-10" />
+              <button type="button" onClick={()=>setShowPwCurrent((v)=>!v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground" aria-label={showPwCurrent ? "Hide current password" : "Show current password"} title={showPwCurrent ? "Hide password" : "Show password"}>
+                {showPwCurrent ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+          <div className="space-y-1">
+            <Label>New password</Label>
+            <div className="relative">
+              <Input type={showPwNew ? "text" : "password"} value={pwNew} onChange={(e)=>setPwNew(e.target.value)} autoComplete="new-password" placeholder="Min 8 chars, upper/lower/number" className="pr-10" />
+              <button type="button" onClick={()=>setShowPwNew((v)=>!v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground" aria-label={showPwNew ? "Hide new password" : "Show new password"} title={showPwNew ? "Hide password" : "Show password"}>
+                {showPwNew ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+          <div className="space-y-1">
+            <Label>Confirm new password</Label>
+            <div className="relative">
+              <Input type={showPwConfirm ? "text" : "password"} value={pwConfirm} onChange={(e)=>setPwConfirm(e.target.value)} autoComplete="new-password" className="pr-10" />
+              <button type="button" onClick={()=>setShowPwConfirm((v)=>!v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground" aria-label={showPwConfirm ? "Hide confirm password" : "Show confirm password"} title={showPwConfirm ? "Hide password" : "Show password"}>
+                {showPwConfirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+          <Button onClick={changePassword} disabled={pwBusy || !pwCurrent || !pwNew || !pwConfirm}>
+            <KeyRound className="h-4 w-4 mr-2"/>{pwBusy?"Updating...":"Change password"}
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card>
         <CardHeader>
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10"><MapPin className="h-5 w-5 text-primary"/></div><div><CardTitle>Branches</CardTitle><CardDescription>{branches.length} branch(es) · active branches accept sales, purchases and transfers</CardDescription></div></div>
-            {canManageBranches && <Button onClick={openAdd} className="shrink-0"><Plus className="h-4 w-4 mr-2"/>Add Branch</Button>}
+            <div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10"><MapPin className="h-5 w-5 text-primary"/></div><div><CardTitle>Branches</CardTitle><CardDescription>{branches.length} branch(es) A� active branches accept sales, purchases and transfers</CardDescription></div></div>
+            {canManageBranches && (
+              <Button onClick={openAdd} className="shrink-0" disabled={!canAddBranch} title={!canAddBranch ? "Upgrade to Enterprise to add multiple branches" : undefined}>
+                <Plus className="h-4 w-4 mr-2"/>Add Branch
+              </Button>
+            )}
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
+          {!canAddBranch && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              Your <span className="font-medium">{planName(planTier)}</span> plan includes 1 main branch. To create multiple branches, upgrade to the <span className="font-medium">Enterprise</span> plan.
+            </div>
+          )}
           {branches.length===0 && <p className="text-sm text-muted-foreground py-4">No branches yet.</p>}
           {branches.map((b)=>(
             <div key={b.id} className="border rounded">

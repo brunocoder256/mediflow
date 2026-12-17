@@ -1,7 +1,7 @@
 import { after, NextResponse } from 'next/server';
 import { getSalesList, getSaleById, submitBill, completeBillPayment, cancelBill, confirmHandover } from '@/lib/services/sales';
 import { createSaleTransaction } from '@/lib/services/pos';
-import { notifySaleCreated } from '@/lib/services/notifications';
+import { notifySaleCreated, syncInventoryNotificationsForSale } from '@/lib/services/notifications';
 import { dispatchPendingPushNotifications } from '@/lib/push';
 import { sanitizeError } from '@/lib/security';
 import { z } from 'zod/v4';
@@ -115,8 +115,9 @@ function broadcastSale(saleId?: string | null): void {
   if (!saleId) return;
   after(async () => {
     try {
-      const created = await notifySaleCreated(saleId);
-      if (created > 0) await dispatchPendingPushNotifications();
+      const saleAlerts = await notifySaleCreated(saleId);
+      const inventoryAlerts = await syncInventoryNotificationsForSale(saleId);
+      if (saleAlerts + inventoryAlerts > 0) await dispatchPendingPushNotifications();
     } catch {
       // Notification failures must never fail a completed sale.
     }

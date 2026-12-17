@@ -2,7 +2,11 @@
 
 import * as React from "react";
 import { Button } from "@/components/ui/button";
-import { registerServiceWorker } from "@/lib/offline/pwa";
+import {
+  registerServiceWorker,
+  requestPersistentStorage,
+  warmPublicShell,
+} from "@/lib/offline/pwa";
 
 type BeforeInstallPromptEvent = Event & {
   readonly userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
@@ -63,6 +67,11 @@ export function InstallPrompt() {
   React.useEffect(() => {
     let cancelled = false;
     void registerServiceWorker();
+    void requestPersistentStorage();
+    // Root-level shell warmer: the login/public pages are outside the dashboard
+    // runtime, but they still need to be cached so the app can be opened and
+    // signed into offline. Runs regardless of the install prompt state.
+    void warmPublicShell();
 
     if (isStandaloneMode() || wasDismissedRecently()) return;
 

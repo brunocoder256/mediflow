@@ -83,9 +83,9 @@ export default function TrialExpiredPage() {
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-100 text-amber-700">
             <Hourglass className="h-7 w-7" />
           </div>
-          <h1 className="mt-4 text-2xl font-bold">{awaitingApproval ? "Free trial ended" : "Access paused"}</h1>
+          <h1 className="mt-4 text-2xl font-bold">{awaitingApproval ? "Free trial complete" : "Account paused"}</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            {gate?.organization_name ?? "This account"}&apos;s {gate?.trial_days ?? 30}-day free trial has ended.
+            {gate?.organization_name ?? "This account"}&apos;s {gate?.trial_days ?? 30}-day free trial is finished. Choose a plan to keep working.
           </p>
 
           <div className="mt-5 rounded-md border bg-muted/20 p-4 text-left text-sm">
@@ -93,19 +93,17 @@ export default function TrialExpiredPage() {
               {awaitingApproval && <Loader2 className="h-4 w-4 animate-spin text-amber-600" />}
               Status:
               <span className="text-amber-600">
-                {awaitingApproval ? "Waiting for approval" : "Suspended"}
+                {awaitingApproval ? "Waiting for confirmation" : "Paused"}
               </span>
             </p>
             <p className="mt-2 text-muted-foreground">
               {awaitingApproval ? (
                 <>
-                  To keep using MediFlow IQ, finish your monthly payment with MediFlow IQ and the MediFlow IQ
-                  administrators will activate your account. Your dashboard will{" "}
-                  <span className="font-medium text-foreground">reload automatically</span> as soon as your
-                  account is approved.
+                  To keep using MediFlow IQ, finish your monthly payment with MediFlow IQ. Your dashboard will{" "}
+                  <span className="font-medium text-foreground">reload automatically</span> once your plan is confirmed.
                 </>
               ) : (
-                "Your account is not currently active. Contact MediFlow IQ administrators to reactivate it."
+                "This account is paused. Contact MediFlow IQ to get it active again."
               )}
             </p>
             <ul className="mt-3 space-y-2">

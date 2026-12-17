@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { Container } from "@/components/site/container";
 import { SectionHeading } from "@/components/site/section-heading";
@@ -52,6 +53,7 @@ const FEATURE_SECTIONS = [
     id: "sales",
     title: "Sales & POS",
     description: "Fast pharmacy checkout with everything the counter needs.",
+    docsHref: "/docs/point-of-sale",
     icon: ShoppingCart,
     points: [
       { icon: Barcode, label: "Barcode scanning", detail: "Scan to add products instantly." },
@@ -68,6 +70,7 @@ const FEATURE_SECTIONS = [
     id: "inventory",
     title: "Inventory Management",
     description: "Know exactly what you have, what is running low and what is expiring.",
+    docsHref: "/docs/products-inventory",
     icon: BoxesIcon,
     points: [
       { icon: Boxes, label: "Stock levels", detail: "Real-time quantities per product and batch." },
@@ -222,6 +225,17 @@ export default function FeaturesPage() {
                 </Reveal>
               ))}
             </div>
+            {"docsHref" in section && section.docsHref && (
+              <div className="mt-6">
+                <Link
+                  href={section.docsHref}
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-teal-700 hover:text-teal-800 dark:text-teal-400 dark:hover:text-teal-300"
+                >
+                  Read the {section.title} documentation
+                  <span aria-hidden="true">→</span>
+                </Link>
+              </div>
+            )}
           </Container>
         </section>
       ))}

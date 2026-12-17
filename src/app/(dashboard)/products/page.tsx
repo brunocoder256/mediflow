@@ -91,9 +91,10 @@ export default function ProductsPage(){
   const [detailId,setDetailId]=React.useState<string|null>(null);
   const [detail,setDetail]=React.useState<any>(null);
   const [showDetail,setShowDetail]=React.useState(false);
-  const [showImport,setShowImport]=React.useState(false);
-  const [importRows,setImportRows]=React.useState<any[]>([]);
-  const [importErrors,setImportErrors]=React.useState<any[]>([]);
+const [showImport,setShowImport]=React.useState(false);
+const [importRows,setImportRows]=React.useState<any[]>([]);
+const [importErrors,setImportErrors]=React.useState<any[]>([]);
+const [importing,setImporting]=React.useState(false);
   const [canViewCost,setCanViewCost]=React.useState(true);
   const [canCorrectExpiry,setCanCorrectExpiry]=React.useState(false);
   const [correctingBatch,setCorrectingBatch]=React.useState<ExpiryBatch|null>(null);
@@ -474,79 +475,175 @@ export default function ProductsPage(){
   }
 
   function downloadTemplate(){
-    const header="Product Name,Generic Name,Brand,SKU,Barcode,Product Type,Category,Dosage Form,Strength,Strength Unit,Pack Size,Manufacturer,Reorder Level,Min Stock,Max Stock,Selling Price,Purchase Cost,Supplier,Tax Category";
-    const blob=new Blob([header+"\nParacetamol 500mg,Paracetamol,Panadol,PAR-500,123456789,Human Medicine,Pain Relief,Tablet,500,mg,10,MediPharm,10,0,100,5000,3000,MediPharm Uganda,standard"], {type:"text/csv"});
+    const header="Product Name,Selling Unit,Quantity,Selling Price,Purchase Cost,SKU,Barcode,Category";
+    const example="Paracetamol 500mg,Tablet,100,5000,3000,PAR-500,1234567890123,Pain Relief";
+    const notes=[
+      "# Minimal import (only Product Name is required).",
+      "# Recommended: Selling Unit, Quantity, Selling Price. Other columns are optional.",
+      "# You can edit imported products later one by one.",
+      "# Quantity creates opening stock on the first active branch (0/blank = no opening stock).",
+      "# Selling Unit can be any unit name (e.g. Tablet, Bottle, Box, Piece).",
+      "# SKU/Barcode must be unique if provided. Category must match an existing category name if provided.",
+    ].join("\n");
+    const blob=new Blob([notes+"\n"+header+"\n"+example+"\n"], {type:"text/csv"});
     const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download="mediflow_product_template.csv"; a.click(); URL.revokeObjectURL(url);
   }
   async function handleImportFile(e:React.ChangeEvent<HTMLInputElement>){
     const file=e.target.files?.[0]; if(!file) return;
-    const text=await file.text();
-    const lines=text.split(/\r?\n/).filter(l=>l.trim());
-    const header=lines[0].split(",").map(h=>h.trim().toLowerCase());
+    try {
+      const text=await file.text();
+      const lines=text.split(/\r?\n/).filter(l=>l.trim() && !l.trim().startsWith("#"));
+      if(lines.length===0){ setImportRows([]); setImportErrors([{row:0,error:"File is empty"}]); return; }
+    const parseCsvLine=(line:string)=>{
+      const out:string[]=[]; let cur=""; let inQ=false;
+      for(let i=0;i<line.length;i++){
+        const ch=line[i];
+        if(ch==='"'){ if(inQ && line[i+1]==='"'){ cur+='"'; i++; } else inQ=!inQ; }
+        else if(ch==="," && !inQ){ out.push(cur); cur=""; }
+        else cur+=ch;
+      }
+      out.push(cur);
+      return out.map(s=>s.trim());
+    };
+    const header=parseCsvLine(lines[0]).map(h=>h.trim().toLowerCase());
     const rows=lines.slice(1).map(line=>{
-      const cols=line.split(","); const obj:any={};
+      const cols=parseCsvLine(line); const obj:any={};
       header.forEach((h,i)=> obj[h]= (cols[i]||"").trim());
       return {
-        name: obj["product name"]||obj["name"]||"", generic_name: obj["generic name"]||"", brand_name: obj["brand"]||"", sku: obj["sku"]||"", barcode: obj["barcode"]||"", product_type: obj["product type"]||"Human Medicine", category: obj["category"]||"", dosage_form: obj["dosage form"]||"", strength: obj["strength"]||"", strength_unit: obj["strength unit"]||"", pack_size: obj["pack size"]||"", manufacturer: obj["manufacturer"]||"", reorder_level: obj["reorder level"]||"10", min_stock: obj["min stock"]||"0", max_stock: obj["max stock"]||"", selling_price: obj["selling price"]||"", purchase_cost: obj["purchase cost"]||"", supplier: obj["supplier"]||"", tax_category: obj["tax category"]||"standard"
+        name: obj["product name"]||obj["name"]||"",
+        generic_name: obj["generic name"]||"",
+        brand_name: obj["brand"]||"",
+        sku: obj["sku"]||"",
+        barcode: obj["barcode"]||"",
+        product_type: obj["product type"]||"",
+        category: obj["category"]||"",
+        dosage_form: obj["dosage form"]||"",
+        strength: obj["strength"]||"",
+        strength_unit: obj["strength unit"]||"",
+        pack_size: obj["pack size"]||"",
+        manufacturer: obj["manufacturer"]||"",
+        reorder_level: obj["reorder level"]||"",
+        min_stock: obj["min stock"]||"",
+        max_stock: obj["max stock"]||"",
+        selling_price: obj["selling price"]||obj["price"]||"",
+        purchase_cost: obj["purchase cost"]||obj["cost"]||"",
+        tax_category: obj["tax category"]||"",
+        selling_unit: obj["selling unit"]||obj["unit"]||obj["unit of measure"]||obj["uom"]||"",
+        quantity: obj["quantity"]||obj["qty"]||obj["opening stock"]||obj["stock"]||""
       };
     });
-    // preview & validate: duplicate sku/barcode, missing name
+
     const errs:any[]=[];
     const seenSku=new Set(); const seenBarcode=new Set();
+    const numOk=(v:string)=> v==="" || /^-?\d+(\.\d+)?$/.test(String(v).replace(/,/g,""));
+    const existingNames = new Set((allProducts||[]).map((p:any)=>String(p.name||"").trim().toLowerCase()).filter(Boolean));
+    const existingSkus = new Set((allProducts||[]).map((p:any)=>String(p.sku||"").trim().toLowerCase()).filter(Boolean));
+    const existingBarcodes = new Set((allProducts||[]).map((p:any)=>String((p as any).barcode||"").trim().toLowerCase()).filter(Boolean));
+    const dupes:any[]=[];
+
     rows.forEach((r:any,i:number)=>{
-      if(!r.name) errs.push({row:i+1, error:"Missing Product Name"});
-      if(r.sku && seenSku.has(r.sku)) errs.push({row:i+1, error:`Duplicate SKU in file: ${r.sku}`});
-      if(r.barcode && seenBarcode.has(r.barcode)) errs.push({row:i+1, error:`Duplicate Barcode in file: ${r.barcode}`});
-      if(r.sku) seenSku.add(r.sku);
-      if(r.barcode) seenBarcode.add(r.barcode);
+      const row=i+2;
+      if(!String(r.name||"").trim()) errs.push({row, error:"Missing Product Name (required)"});
+      if(r.sku && seenSku.has(r.sku.toLowerCase())) errs.push({row, error:`Duplicate SKU in file: ${r.sku}`});
+      if(r.barcode && seenBarcode.has(r.barcode.toLowerCase())) errs.push({row, error:`Duplicate Barcode in file: ${r.barcode}`});
+      if(r.sku) seenSku.add(r.sku.toLowerCase());
+      if(r.barcode) seenBarcode.add(r.barcode.toLowerCase());
+      if(r.sku && existingSkus.has(String(r.sku).toLowerCase())) errs.push({row, error:`SKU already exists in system: ${r.sku}`});
+      if(r.barcode && existingBarcodes.has(String(r.barcode).toLowerCase())) errs.push({row, error:`Barcode already exists in system: ${r.barcode}`});
+      if(!numOk(r.selling_price)) errs.push({row, error:"Selling Price must be a number"});
+      if(!numOk(r.purchase_cost)) errs.push({row, error:"Purchase Cost must be a number"});
+      if(!numOk(r.quantity)) errs.push({row, error:"Quantity must be a number"});
+      if(!numOk(r.reorder_level)) errs.push({row, error:"Reorder Level must be a number"});
+      if(!numOk(r.min_stock)) errs.push({row, error:"Min Stock must be a number"});
+      if(!numOk(r.max_stock)) errs.push({row, error:"Max Stock must be a number"});
+      if(!numOk(r.pack_size)) errs.push({row, error:"Pack Size must be a number"});
+      const nameKey=String(r.name||"").trim().toLowerCase();
+      if(nameKey && existingNames.has(nameKey)){
+        dupes.push({ row, name: r.name, sku: r.sku, barcode: r.barcode, selling_unit: r.selling_unit, quantity: r.quantity });
+      }
     });
-    setImportRows(rows); setImportErrors(errs);
+
+    rows.forEach((r:any,i:number)=>{ r._row = i+2; });
+    const errsByOldRow = new Map<number, string[]>();
+    for(const e of errs){ const arr=errsByOldRow.get(e.row)||[]; arr.push(e.error); errsByOldRow.set(e.row,arr); }
+
+    let finalRows:any[] = rows;
+    if(dupes.length>0){
+      const list = dupes.slice(0,8).map((d:any)=>`Row ${d.row}: ${d.name}`).join("\n");
+      const msg = `Found ${dupes.length} product(s) that already exist by name.\n\n${list}${dupes.length>8 ? "\n...and more" : ""}\n\nPress OK to SKIP these existing products and import the rest.\nPress Cancel to keep them in preview (you can rename/remove them before import).`;
+      const skip = window.confirm(msg);
+      const dupeRows = new Set(dupes.map((d:any)=>d.row));
+      if(skip){
+        finalRows = rows.filter((r:any)=> !dupeRows.has(r._row));
+      } else {
+        for(const d of dupes){ const arr=errsByOldRow.get(d.row)||[]; arr.push(`Product already exists: ${d.name} (skip, rename, or remove row)`); errsByOldRow.set(d.row,arr); }
+      }
+    }
+    const finalErrors:any[] = [];
+    finalRows = finalRows.map((r:any,i:number)=>{
+      const newRow=i+2;
+      const oldRow=r._row;
+      for(const m of (errsByOldRow.get(oldRow) || [])) finalErrors.push({row:newRow, error:m});
+      return {...r, _row:newRow};
+    });
+    setImportRows(finalRows);
+    setImportErrors(finalErrors);
+    } catch (err:any) {
+      setImportRows([]);
+      setImportErrors([{row:0,error: err?.message || "Failed to read CSV file"}]);
+    } finally {
+      e.target.value = "";
+    }
   }
   async function commitImport(){
-    const valid = importRows.filter((_,i)=> !importErrors.some(e=>e.row===i+1));
+    if(importing) return;
+    const valid = importRows.filter((_,i)=> !importErrors.some(e=>e.row===i+2));
     if(valid.length===0) return alert("No valid rows to import");
-    const payload= valid.map(r=>({
-      name:r.name, generic_name:r.generic_name, brand_name:r.brand_name, sku:r.sku, barcode:r.barcode, product_type:r.product_type, category:r.category, dosage_form:r.dosage_form, strength:r.strength, strength_unit:r.strength_unit, pack_size:r.pack_size, manufacturer:r.manufacturer, reorder_level: Number(r.reorder_level)||10, min_stock: Number(r.min_stock)||0, max_stock: r.max_stock ? Number(r.max_stock): null, selling_price: r.selling_price ? Number(r.selling_price): null, purchase_cost: r.purchase_cost ? Number(r.purchase_cost): null
+    const rowsForImport=valid.map((r:any)=>({
+      name:String(r.name||"").trim(),
+      sku:String(r.sku||"").trim(),
+      barcode:String(r.barcode||"").trim(),
+      category: String(r.category||"").trim(),
+      generic_name:String(r.generic_name||"").trim(),
+      brand_name:String(r.brand_name||"").trim(),
+      product_type:String(r.product_type||"").trim(),
+      dosage_form:String(r.dosage_form||"").trim(),
+      strength:String(r.strength||"").trim(),
+      strength_unit:String(r.strength_unit||"").trim(),
+      pack_size:r.pack_size,
+      manufacturer:String(r.manufacturer||"").trim(),
+      reorder_level:r.reorder_level,
+      min_stock:r.min_stock,
+      max_stock:r.max_stock,
+      default_selling_price:r.selling_price,
+      default_purchase_cost:r.purchase_cost,
+      tax_category:String(r.tax_category||"").trim(),
+      selling_unit:String(r.selling_unit||"").trim(),
+      quantity:r.quantity,
     }));
-    // map category name to id (including therapeutic fallback)
-    const catMap=new Map(categoryOptions.map(c=>[(c.name as string).toLowerCase(), c.id]));
-    // Ensure therapeutic categories exist in DB before import (create missing)
-    for(const p of payload){
-      const key=(p.category||"").toLowerCase();
-      const mapped=catMap.get(key);
-      if(p.category && therapeuticCategories.map(t=>t.toLowerCase()).includes(key) && mapped && !/^[0-9a-f]{8}-/.test(mapped)){
-        try{
-          const {createBrowserClient}=await import("@/lib/supabase/client");
-          const sb=createBrowserClient();
-          const {data: existing}=await (sb.from("categories") as any).select("id").eq("name", p.category).maybeSingle();
-          if(existing){ catMap.set(key, existing.id); }
-          else{
-            let orgId=readUserContext()?.organization_id || null;
-            if(!orgId){
-              const { data:user }=await sb.auth.getUser();
-              const { data:pid }=await (sb.from("profiles") as any).select("organization_id").eq("auth_user_id", user?.user?.id).maybeSingle();
-              orgId=pid?.organization_id ?? null;
-            }
-            const {data: newCat}=await (sb.from("categories") as any).insert({ organization_id: orgId, name: p.category, description: `Therapeutic: ${p.category}` }).select().single();
-            if(newCat){ catMap.set(key, newCat.id); setCategories(prev=>[...prev, newCat]); }
-          }
-        }catch{}
+    setImporting(true);
+    try {
+      if (!isOnline) {
+        for (const row of rowsForImport) { await queueProductCreate(row as any); }
+        alert(`${rowsForImport.length} product(s) queued offline - will be imported when you reconnect.`);
+        setShowImport(false); setImportRows([]); setImportErrors([]);
+        return;
       }
-    }
-    const rowsForImport=payload.map(p=>({ name:p.name, sku:p.sku, barcode:p.barcode, category_id: /^[0-9a-f]{8}-/.test(catMap.get((p.category||"").toLowerCase())||"") ? catMap.get((p.category||"").toLowerCase())||"" : "", generic_name:p.generic_name, brand_name:p.brand_name, dosage_form:p.dosage_form, strength:p.strength, strength_unit:p.strength_unit, pack_size:p.pack_size, manufacturer:p.manufacturer, reorder_level:p.reorder_level, min_stock:p.min_stock, max_stock:p.max_stock, default_selling_price:p.selling_price, default_purchase_cost:p.purchase_cost }));
-    if (!isOnline) {
-      for (const row of rowsForImport) {
-        await queueProductCreate(row as any);
+      const res=await fetch("/api/products", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action:"bulk_import", rows: rowsForImport})});
+      const j=await res.json().catch(()=>({}));
+      if(!res.ok){
+        alert(j.error || "Import failed. Please try again.");
+        return;
       }
-      alert(`${rowsForImport.length} product(s) queued offline — will be imported when you reconnect.`);
-      setShowImport(false); setImportRows([]); setImportErrors([]);
-      return;
+      const errDetail = Array.isArray(j.errors) && j.errors.length ? "\n" + j.errors.slice(0,5).map((e:any)=>`Row ${e.row} (${e.name||""}): ${e.error}`).join("\n") + (j.errors.length>5?`\n...and ${j.errors.length-5} more`:"") : "";
+      alert(`Imported ${j.success||0} succeeded, ${j.failed||0} failed${errDetail}`);
+      if((j.success||0)>0){ invalidateCache("/api/products"); fetchProducts(); }
+      if((j.failed||0)===0){ setShowImport(false); setImportRows([]); setImportErrors([]); }
+    } catch (err:any) {
+      alert(err?.message || "Network error while importing products.");
+    } finally {
+      setImporting(false);
     }
-    const res=await fetch("/api/products", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action:"bulk_import", rows: rowsForImport})});
-    const j=await res.json();
-    alert(`Imported ${j.success} succeeded, ${j.failed} failed`);
-    if(j.success) fetchProducts();
-    setShowImport(false); setImportRows([]); setImportErrors([]);
   }
 
   function generateBarcode(){ const code=""+Math.floor(100000000000 + Math.random()*900000000000); setForm(f=>({...f, barcode: code})); }
@@ -912,13 +1009,20 @@ export default function ProductsPage(){
       </Dialog>
 
       {/* Import */}
-      <Dialog open={showImport} onOpenChange={setShowImport}>
+      <Dialog open={showImport} onOpenChange={(o)=>{ if(importing) return; setShowImport(o); if(!o){ setImportRows([]); setImportErrors([]); } }}>
         <DialogContent className="max-w-2xl bg-card">
-          <DialogHeader><DialogTitle>Bulk Import — CSV</DialogTitle><DialogDescription>Download template → upload → validate → import valid rows (duplicate SKU/barcode blocked)</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Bulk Import - CSV</DialogTitle><DialogDescription>Quick import: only Product Name is required. Other fields are optional and can be edited later.</DialogDescription></DialogHeader>
           <div className="space-y-4">
-            <div className="flex gap-2"><Button variant="outline" onClick={downloadTemplate}><Download className="h-4 w-4 mr-2"/>Download Template</Button><label className="flex-1"><Input type="file" accept=".csv" onChange={handleImportFile}/></label></div>
-            {importRows.length>0 && <Card><CardContent className="p-4"><p className="text-sm mb-2">Preview: {importRows.length} rows • Valid: {importRows.length - importErrors.length} • Errors: {importErrors.length}</p><div className="max-h-40 overflow-auto border rounded">{importRows.slice(0,5).map((r,i)=><div key={i} className="text-xs p-1 border-b">{r.name} • {r.sku} {importErrors.some(e=>e.row===i+1) && <Badge variant="destructive">Error</Badge>}</div>)}</div>{importErrors.length>0 && <div className="mt-2 space-y-1">{importErrors.map((e,i)=><p key={i} className="text-xs text-destructive">Row {e.row}: {e.error}</p>)}</div>}</CardContent></Card>}
-            <div className="flex gap-2"><Button variant="outline" onClick={()=>setShowImport(false)}>Cancel</Button><Button onClick={commitImport} disabled={importRows.length===0}>Import Valid ({importRows.length - importErrors.length})</Button></div>
+            <div className="flex gap-2"><Button variant="outline" onClick={downloadTemplate} disabled={importing}><Download className="h-4 w-4 mr-2"/>Download Template</Button><label className="flex-1"><Input type="file" accept=".csv" onChange={handleImportFile} disabled={importing}/></label></div>
+            <Card><CardContent className="p-4 text-xs space-y-2">
+              <p className="font-medium text-sm">Simple CSV (minimal)</p>
+              <p><strong>Required:</strong> Product Name.</p>
+              <p><strong>Optional (recommended):</strong> Selling Unit, Quantity, Selling Price. You can also include Purchase Cost, SKU, Barcode, Category, Brand, Generic Name, etc.</p>
+              <p><strong>How it works:</strong> Quantity (if &gt; 0) is added as opening stock on the first active branch. Selling Unit is saved as the product unit. Blank optional fields are fine - you can complete details later from Products/Purchases.</p>
+              <p><strong>Duplicates:</strong> if a product name already exists, you will be asked to skip it. SKU/Barcode must be unique when provided. Rows with errors are skipped.</p>
+            </CardContent></Card>
+            {importRows.length>0 && <Card><CardContent className="p-4"><p className="text-sm mb-2">Preview: {importRows.length} rows - Valid: {importRows.length - importErrors.filter((e:any)=>e.row>0).length} - Errors: {importErrors.filter((e:any)=>e.row>0).length}</p><div className="max-h-40 overflow-auto border rounded">{importRows.slice(0,8).map((r:any,i:number)=>{ const rowErr=importErrors.find((e:any)=>e.row===i+2); return <div key={i} className="text-xs p-1 border-b">{r.name || "(missing name)"}{r.selling_unit ? ` - ${r.selling_unit}` : ""}{r.quantity ? ` - Qty ${r.quantity}` : ""}{r.selling_price ? ` - Price ${r.selling_price}` : ""} {rowErr && <Badge variant="destructive">Error</Badge>}</div>; })}</div>{importErrors.length>0 && <div className="mt-2 space-y-1">{importErrors.map((e:any,i:number)=><p key={i} className="text-xs text-destructive">Row {e.row}: {e.error}</p>)}</div>}</CardContent></Card>}
+            <div className="flex gap-2"><Button variant="outline" onClick={()=>{ setShowImport(false); setImportRows([]); setImportErrors([]); }} disabled={importing}>Cancel</Button><Button onClick={commitImport} disabled={importing || importRows.length===0}>{importing ? "Importing..." : `Import Valid (${Math.max(0, importRows.length - importErrors.filter((e:any)=>e.row>0).length)})`}</Button></div>
           </div>
         </DialogContent>
       </Dialog>

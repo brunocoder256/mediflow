@@ -457,6 +457,30 @@ export async function PATCH(req: Request) {
       if (def) updates.default_branch_id = def;
     }
 
+    if (updates.email !== undefined && typeof updates.email === 'string') {
+      const nextEmail = updates.email.trim().toLowerCase();
+      updates.email = nextEmail || null;
+      if (nextEmail && nextEmail !== (existing.email ?? '').toLowerCase()) {
+        const { error: authEmailError } = await admin.auth.admin.updateUserById(existing.auth_user_id, {
+          email: nextEmail,
+          email_confirm: true,
+        });
+        if (authEmailError) {
+          return NextResponse.json({ error: authEmailError.message || 'Unable to update sign-in email' }, { status: 400 });
+        }
+      }
+    }
+
+    if (updates.full_name !== undefined && typeof updates.full_name === 'string') {
+      const nextName = updates.full_name.trim();
+      updates.full_name = nextName;
+      if (nextName && nextName !== (existing.full_name ?? '')) {
+        await admin.auth.admin.updateUserById(existing.auth_user_id, {
+          user_metadata: { full_name: nextName },
+        }).catch(() => null);
+      }
+    }
+
     let auditPermissionOverrides: Record<string, string> | null = null;
     if (body.permission_overrides !== undefined) {
       const codes = [...normalizedOverrides.keys()];

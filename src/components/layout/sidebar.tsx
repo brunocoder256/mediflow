@@ -71,17 +71,18 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
               <li key={item.href}>
                 <Link
                   href={item.href}
+                  aria-current={isActive ? "page" : undefined}
                   className={cn(
-                    "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                    "group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-150 border-l-2",
                     isActive
-                      ? "bg-primary text-primary-foreground"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                    collapsed && "justify-center px-2",
+                      ? "bg-primary/10 text-primary border-primary shadow-sm"
+                      : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground hover:translate-x-0.5",
+                    collapsed && "justify-center px-2 border-l-0",
                   )}
                   title={collapsed ? t(item.titleKey) : undefined}
                 >
-                  <item.icon className="h-5 w-5 shrink-0" />
-                  {!collapsed && <span>{t(item.titleKey)}</span>}
+                  <item.icon className={cn("h-5 w-5 shrink-0 transition-colors", isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground")} />
+                  {!collapsed && <span className="truncate">{t(item.titleKey)}</span>}
                 </Link>
               </li>
             );

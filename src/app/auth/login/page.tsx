@@ -15,7 +15,16 @@ import {
   authorizeOfflineSession,
   storeReauthToken,
 } from "@/lib/passcode";
-import { readUserContext } from "@/lib/offline/user-context";
+import { writeUserContext } from "@/lib/offline/user-context";
+import {
+  beginIdentityTransition,
+  broadcastSessionTransition,
+  fetchVerifiedIdentity,
+  setOfflineIdentity,
+  setVerifiedIdentity,
+  type SessionIdentity,
+} from "@/lib/offline/identity";
+import { clearSessionCaches } from "@/lib/offline/pwa";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -61,6 +70,7 @@ function LoginForm() {
   // Passcode mode
   const [offlineReady, setOfflineReady] = useState(false);
   const [passcode, setPasscode] = useState("");
+  const [offlineEmail, setOfflineEmail] = useState("");
   const [passcodeLoading, setPasscodeLoading] = useState(false);
 
   // Passcode setup (prompted after a successful online login)
@@ -71,6 +81,7 @@ function LoginForm() {
   const [pendingSetup, setPendingSetup] = useState<{
     email: string;
     password: string;
+    identity: SessionIdentity;
   } | null>(null);
 
   useEffect(() => {
@@ -78,8 +89,7 @@ function LoginForm() {
     const update = () => {
       const off = typeof navigator !== "undefined" && !navigator.onLine;
       setOffline(off);
-      // Show passcode access whenever a passcode + cached context exist.
-      setOfflineReady(hasPasscode() && !!readUserContext());
+      setOfflineReady(hasPasscode());
     };
     update();
     window.addEventListener("online", update);
@@ -109,7 +119,12 @@ function LoginForm() {
     }
     if (!pendingSetup) return;
     setSetupSaving(true);
-    const res = await configurePasscode(pendingSetup.email, pendingSetup.password, setupCode);
+    const res = await configurePasscode(
+      pendingSetup.email,
+      pendingSetup.password,
+      setupCode,
+      pendingSetup.identity,
+    );
     setSetupSaving(false);
     if (!res.ok) {
       toast({ title: "Couldn’t save passcode", description: res.error, variant: "error" });
@@ -124,21 +139,36 @@ function LoginForm() {
   }
 
   async function handlePasscodeSignIn() {
+    if (!offlineEmail.trim()) {
+      toast({ title: "Enter the account email", description: "Offline access is restricted to the account that configured this passcode.", variant: "error" });
+      return;
+    }
     if (!/^\d{4}$/.test(passcode)) {
       toast({ title: "Enter your 4-digit passcode", variant: "error" });
       return;
     }
     setPasscodeLoading(true);
-    const res = await verifyPasscode(passcode);
+    const res = await verifyPasscode(passcode, undefined, offlineEmail);
     setPasscodeLoading(false);
     if (!res.ok) {
       toast({ title: "Passcode rejected", description: res.error, variant: "error" });
       setPasscode("");
       return;
     }
+    if (!res.identity) {
+      toast({ title: "Offline access unavailable", description: "This passcode is not linked to a verified account.", variant: "error" });
+      setPasscode("");
+      return;
+    }
+    const generation = beginIdentityTransition(true);
+    const identity = setOfflineIdentity(res.identity, generation);
+    if (!identity || !authorizeOfflineSession(identity)) {
+      toast({ title: "Offline access unavailable", description: "The account identity could not be established on this device.", variant: "error" });
+      setPasscode("");
+      return;
+    }
     // Authorize the offline session so middleware lets the app shell through.
-    authorizeOfflineSession();
-    toast({ title: "Welcome back", description: "Signed in offline with passcode." });
+    toast({ title: "Welcome back", description: `Signed in offline as ${identity.email ?? offlineEmail.trim()}.` });
     window.location.assign(redirectTo);
   }
 
@@ -146,6 +176,11 @@ function LoginForm() {
     setIsLoading(true);
     try {
       const supabase = createBrowserClient();
+      const { data: { session: previousSession } } = await supabase.auth.getSession();
+      if (previousSession) await performLogout();
+      beginIdentityTransition();
+      await clearSessionCaches();
+
       const { data: signInData, error } = await supabase.auth.signInWithPassword({
         email: data.email,
         password: data.password,
@@ -191,15 +226,12 @@ function LoginForm() {
       // restore a REAL server session when this device comes back online after
       // an offline passcode session.
       const liveSession = session ?? signInData.session;
-      if (liveSession?.refresh_token) {
-        storeReauthToken(liveSession.refresh_token, data.email);
+      if (!liveSession?.user?.id) {
+        toast({ title: "Sign in failed", description: "The authenticated account could not be identified.", variant: "error" });
+        await supabase.auth.signOut({ scope: "local" });
+        return;
       }
-
-      toast({
-        title: "Welcome back!",
-        description: "You have been signed in successfully.",
-        variant: "success",
-      });
+      broadcastSessionTransition();
 
       // Super Admin accounts go straight to the administration panel
       const { data: isAdmin } = await (supabase as any).rpc("is_super_admin");
@@ -207,6 +239,16 @@ function LoginForm() {
         window.location.assign("/super-admin/accounts");
         return;
       }
+
+      const generation = beginIdentityTransition();
+      const resolvedIdentity = await fetchVerifiedIdentity(liveSession.user.id, generation);
+      const identity = setVerifiedIdentity(resolvedIdentity, liveSession.user.id, generation);
+      if (!identity) throw new Error("The authenticated account identity changed before it could be established.");
+      writeUserContext({
+        full_name: identity.full_name ?? "",
+        email: identity.email ?? data.email,
+      }, identity, generation);
+      if (liveSession.refresh_token) storeReauthToken(liveSession.refresh_token, data.email, identity);
 
       // Client accounts are gated by organization status.
       // Trial-expired / suspended owners stay signed in so they land on the
@@ -232,16 +274,22 @@ function LoginForm() {
 
       // Offer offline passcode setup so the user can sign in without a connection.
       // Only show when a passcode isn't already configured for this device.
-      if (!hasPasscode()) {
-        setPendingSetup({ email: data.email.trim().toLowerCase(), password: data.password });
+      if (!hasPasscode(identity)) {
+        setPendingSetup({ email: data.email.trim().toLowerCase(), password: data.password, identity });
         setSetupOpen(true);
         return;
       }
 
+      toast({
+        title: "Welcome back!",
+        description: "You have been signed in successfully.",
+        variant: "success",
+      });
       // Use hard navigation so middleware (edge) sees the fresh sb-* cookies
       // on a full request. router.push + refresh is flaky with @supabase/ssr.
       window.location.assign(redirectTo);
-    } catch {
+    } catch (err) {
+      console.error("Login error:", err);
       toast({
         title: "Something went wrong",
         description: "An unexpected error occurred. Please try again.",
@@ -284,6 +332,18 @@ function LoginForm() {
         {offline && offlineReady ? (
           <div className="space-y-4">
             <div className="space-y-2">
+              <Label htmlFor="offline-email">Account email</Label>
+              <Input
+                id="offline-email"
+                type="email"
+                autoComplete="email"
+                placeholder="name@example.com"
+                value={offlineEmail}
+                disabled={passcodeLoading}
+                onChange={(e) => setOfflineEmail(e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
               <Label htmlFor="passcode">Offline passcode</Label>
               <Input
                 id="passcode"
@@ -301,7 +361,7 @@ function LoginForm() {
                 }}
               />
             </div>
-            <Button className="w-full" disabled={passcodeLoading || passcode.length !== 4} onClick={handlePasscodeSignIn}>
+            <Button className="w-full" disabled={passcodeLoading || passcode.length !== 4 || !offlineEmail.trim()} onClick={handlePasscodeSignIn}>
               {passcodeLoading ? (
                 <>
                   <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />

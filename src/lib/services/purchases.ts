@@ -17,6 +17,19 @@ export async function createPurchase(input: CreatePurchaseInput & { expected_del
   if (!orgId) throw new Error('Missing organization');
   if (!profileId) throw new Error('Unauthenticated');
 
+  const operationId = input.operation_id?.trim() || null;
+  if (operationId) {
+    const { data: existing, error: duplicateLookupError } = await sb
+      .from('purchase_orders')
+      .select('*')
+      .eq('organization_id', orgId)
+      .eq('operation_id', operationId)
+      .maybeSingle();
+    if (!duplicateLookupError && existing) {
+      return { ...existing, duplicate: true };
+    }
+  }
+
   const purchaseNumber = generatePurchaseNumber();
 
   const subtotal = input.items.reduce((s, i) => s + i.quantity_ordered * i.unit_cost, 0);
@@ -25,15 +38,26 @@ export async function createPurchase(input: CreatePurchaseInput & { expected_del
   const total = subtotal - discount + tax;
 
   // Validate supplier & branch belong to org
-  const { data: supplier } = await sb.from('suppliers').select('id, organization_id').eq('id', input.supplier_id).single();
+  const { data: supplier } = await sb.from('suppliers').select('id, organization_id, is_active').eq('id', input.supplier_id).single();
   if (!supplier || supplier.organization_id !== orgId) throw new Error('Invalid supplier');
-  const { data: branch } = await sb.from('branches').select('id, organization_id').eq('id', input.branch_id).single();
+  if (!supplier.is_active) throw new Error('Supplier is inactive');
+  const { data: branch } = await sb.from('branches').select('id, organization_id, is_active').eq('id', input.branch_id).single();
   if (!branch || branch.organization_id !== orgId) throw new Error('Invalid branch');
-  // Validate products
-  for (const it of input.items) {
-    const { data: prod } = await sb.from('products').select('id, organization_id, is_active').eq('id', it.product_id).single();
-    if (!prod || prod.organization_id !== orgId) throw new Error(`Invalid product ${it.product_id}`);
-    if (!prod.is_active) throw new Error(`Product is inactive ${it.product_id}`);
+  if (!branch.is_active) throw new Error('Branch is inactive');
+  // Validate products in one batch (avoids per-line round trips on large POs)
+  const productIds = [...new Set(input.items.map((it:any)=>it.product_id))];
+  for (let i = 0; i < productIds.length; i += 200) {
+    const chunk = productIds.slice(i, i + 200);
+    const { data: prods, error: prodErr } = await sb.from('products').select('id, organization_id, is_active').in('id', chunk);
+    if (prodErr) throw new Error(`Failed to validate products: ${prodErr.message}`);
+    const found = new Set((prods ?? []).map((p:any)=>p.id));
+    for (const id of chunk) {
+      if (!found.has(id)) throw new Error(`Invalid product ${id}`);
+    }
+    for (const prod of (prods ?? []) as any[]) {
+      if (prod.organization_id !== orgId) throw new Error(`Invalid product ${prod.id}`);
+      if (!prod.is_active) throw new Error(`Product is inactive ${prod.id}`);
+    }
   }
 
   const insertPayload: any = {
@@ -56,26 +80,46 @@ export async function createPurchase(input: CreatePurchaseInput & { expected_del
   if (input.currency) insertPayload.currency = input.currency;
   if (input.payment_terms) insertPayload.payment_terms = input.payment_terms;
   if (input.notes) insertPayload.notes = input.notes;
+  if (operationId) insertPayload.operation_id = operationId;
 
   let po: any = null;
-  // Try with optional fields, fallback without if column missing
-  const { data: d1, error: e1 } = await sb.from('purchase_orders').insert(insertPayload).select().single();
-  if (e1) {
-    const msg = e1.message || '';
-    if (/column.*does not exist|expected_delivery|currency|payment_terms|notes/i.test(msg)) {
+  // Try with optional fields, fallback without if a migration column is missing.
+  // Retry unique daily purchase-number collisions caused by concurrent inserts.
+  for (let attempt = 0; attempt < 5 && !po; attempt++) {
+    const { data: inserted, error } = await sb.from('purchase_orders').insert(insertPayload).select().single();
+    if (!error) {
+      po = inserted;
+      break;
+    }
+
+    const msg = error.message || '';
+    if (/column.*does not exist|expected_delivery|currency|payment_terms|notes|operation_id/i.test(msg)) {
       delete insertPayload.expected_delivery_date;
       delete insertPayload.currency;
       delete insertPayload.payment_terms;
       delete insertPayload.notes;
-      const { data: d2, error: e2 } = await sb.from('purchase_orders').insert(insertPayload).select().single();
-      if (e2) throw new Error(`Failed to create purchase: ${e2.message}`);
-      po = d2;
-    } else {
-      throw new Error(`Failed to create purchase: ${e1.message}`);
+      delete insertPayload.operation_id;
+      continue;
     }
-  } else {
-    po = d1;
+    if (/duplicate key|unique constraint|purchase_number|operation_id/i.test(msg)) {
+      if (operationId) {
+        const { data: existing } = await sb
+          .from('purchase_orders')
+          .select('*')
+          .eq('organization_id', orgId)
+          .eq('operation_id', operationId)
+          .maybeSingle();
+        if (existing) return { ...existing, duplicate: true };
+      }
+      if (attempt < 4) {
+        insertPayload.updated_at = new Date().toISOString();
+        continue;
+      }
+    }
+    throw new Error(`Failed to create purchase: ${msg}`);
   }
+
+  if (!po) throw new Error('Failed to create purchase: purchase number collision');
 
   const purchaseItems = input.items.map((item) => ({
     purchase_order_id: po.id,
@@ -88,11 +132,15 @@ export async function createPurchase(input: CreatePurchaseInput & { expected_del
     subtotal: item.quantity_ordered * item.unit_cost - (item.discount ?? 0) + (item.tax ?? 0),
   }));
 
-  const { error: itemsErr } = await sb.from('purchase_items').insert(purchaseItems);
-  if (itemsErr) {
-    // cleanup header to avoid orphan
-    await sb.from('purchase_orders').delete().eq('id', po.id);
-    throw new Error(`Failed to create purchase items: ${itemsErr.message}`);
+  for (let i = 0; i < purchaseItems.length; i += 200) {
+    const chunk = purchaseItems.slice(i, i + 200);
+    const { error: itemsErr } = await sb.from('purchase_items').insert(chunk);
+    if (itemsErr) {
+      // cleanup to avoid partial/orphan PO
+      await sb.from('purchase_items').delete().eq('purchase_order_id', po.id);
+      await sb.from('purchase_orders').delete().eq('id', po.id);
+      throw new Error(`Failed to create purchase items: ${itemsErr.message}`);
+    }
   }
 
   await createAuditLog('PURCHASE_CREATED', 'purchase_orders', po.id, null, po);

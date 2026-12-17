@@ -12,11 +12,18 @@ interface AlertDraft {
 }
 
 /** Compute current alert drafts for an org (optionally one branch). */
-async function computeAlertDrafts(orgId: string, branchId?: string | null): Promise<AlertDraft[]> {
-  const sb: any = await getSB();
+async function computeAlertDrafts(
+  orgId: string,
+  branchId: string | null | undefined,
+  sb: any,
+): Promise<AlertDraft[]> {
   const drafts: AlertDraft[] = [];
 
-  let batchQ = sb.from('product_batches').select('product_id, quantity_available, expiry_date, products(name, reorder_level)').eq('is_active', true);
+  let batchQ = sb
+    .from('product_batches')
+    .select('product_id, quantity_available, expiry_date, products(name, reorder_level)')
+    .eq('organization_id', orgId)
+    .eq('is_active', true);
   if (branchId) batchQ = batchQ.eq('branch_id', branchId);
   const { data: batches } = await batchQ;
 
@@ -62,7 +69,11 @@ async function computeAlertDrafts(orgId: string, branchId?: string | null): Prom
     });
   }
 
-  let poQ = sb.from('purchase_orders').select('id').in('status', ['DRAFT', 'ORDERED', 'PARTIALLY_RECEIVED']);
+  let poQ = sb
+    .from('purchase_orders')
+    .select('id')
+    .eq('organization_id', orgId)
+    .in('status', ['DRAFT', 'ORDERED', 'PARTIALLY_RECEIVED']);
   if (branchId) poQ = poQ.eq('branch_id', branchId);
   const { data: pendingPO } = await poQ;
   const pending = (pendingPO ?? []).length;
@@ -78,13 +89,19 @@ async function computeAlertDrafts(orgId: string, branchId?: string | null): Prom
 }
 
 /**
- * Insert fresh alerts for every active user of the org, de-duplicated against
- * existing notifications (same type + title) — including ones the user has
- * already read, so a read alert is never re-inserted as unread. Returns rows
- * inserted.
+ * Insert fresh alerts for every active user of the org. De-duplicated against
+ * an existing unread notification, or a same-type/title notification created
+ * recently (last 12h), so ongoing issues re-surface but are not spammy.
  */
-export async function syncInventoryNotifications(orgId: string, branchId?: string | null): Promise<number> {
-  const drafts = await computeAlertDrafts(orgId, branchId);
+export async function syncInventoryNotifications(
+  orgId: string,
+  branchId?: string | null,
+  options: { client?: any } = {},
+): Promise<number> {
+  // Authenticated callers keep their RLS branch scoping; the push cron passes
+  // the service-role client so it can refresh every organization in the background.
+  const readClient = options.client ?? (await getSB());
+  const drafts = await computeAlertDrafts(orgId, branchId, readClient);
   if (!drafts.length) return 0;
 
   const admin = createAdminSupabaseClient();
@@ -92,6 +109,7 @@ export async function syncInventoryNotifications(orgId: string, branchId?: strin
   const userIds = (profiles ?? []).map((p: any) => p.id);
   if (!userIds.length) return 0;
 
+  const since = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
   let inserted = 0;
   for (const uid of userIds) {
     for (const d of drafts) {
@@ -101,6 +119,7 @@ export async function syncInventoryNotifications(orgId: string, branchId?: strin
         .eq('user_id', uid)
         .eq('type', d.type)
         .eq('title', d.title)
+        .or(`is_read.eq.false,created_at.gte.${since}`)
         .limit(1);
       if (existErr || (existing ?? []).length) continue;
       const { error } = await admin.from('notifications').insert({
@@ -109,11 +128,61 @@ export async function syncInventoryNotifications(orgId: string, branchId?: strin
         type: d.type,
         title: d.title,
         message: d.message,
+        link_url: d.type === 'pending_purchases' ? '/purchases' : '/inventory?tab=alerts',
       });
-      if (!error) inserted += 1;
+      if (error) {
+        // Backward-compatible fallback if link_url column is unavailable.
+        if (/link_url/i.test(error.message)) {
+          await admin.from('notifications').insert({
+            organization_id: orgId,
+            user_id: uid,
+            type: d.type,
+            title: d.title,
+            message: d.message,
+          }).then(({ error: e2 }) => { if (!e2) inserted += 1; });
+        }
+      } else {
+        inserted += 1;
+      }
     }
   }
   return inserted;
+}
+
+/**
+ * Generate inventory alerts for every active organization. Called by the
+ * scheduled push cron so low-stock and expiry notifications are created (and
+ * then pushed) even when nobody has the app open.
+ */
+export async function refreshAllOrganizationNotifications(): Promise<number> {
+  const admin = createAdminSupabaseClient();
+  const { data: orgs, error } = await admin
+    .from('organizations')
+    .select('id')
+    .eq('status', 'active');
+  if (error || !orgs?.length) return 0;
+
+  let inserted = 0;
+  for (const org of orgs as Array<{ id: string }>) {
+    try {
+      inserted += await syncInventoryNotifications(org.id, null, { client: admin });
+    } catch {
+      // One organization's bad data must not stop alerts for the others.
+    }
+  }
+  return inserted;
+}
+
+/** Refresh low-stock/expiry alerts after a sale changes stock levels. */
+export async function syncInventoryNotificationsForSale(saleId: string): Promise<number> {
+  const admin = createAdminSupabaseClient();
+  const { data: sale, error } = await admin
+    .from('sales')
+    .select('organization_id, branch_id')
+    .eq('id', saleId)
+    .maybeSingle();
+  if (error || !sale) return 0;
+  return syncInventoryNotifications((sale as any).organization_id, (sale as any).branch_id, { client: admin });
 }
 
 /** Create a sale alert for the cashier and org managers, deduplicated per sale. */

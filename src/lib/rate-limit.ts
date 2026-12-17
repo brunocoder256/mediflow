@@ -1,10 +1,9 @@
 /**
  * In-memory sliding-window rate limiter for Next.js API routes.
  *
- * In production (Vercel serverless), each isolate gets its own map — this is
- * acceptable because Vercel functions are short-lived and the window is small.
- * For stricter distributed limiting, swap the Map for an external store
- * (Redis / Upstash).
+ * Each runtime isolate keeps its own map; this is acceptable because the
+ * window is small and isolates are short-lived.
+ * For stricter distributed limiting, swap the Map for an external store.
  */
 
 type Entry = { count: number; resetAt: number };

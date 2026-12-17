@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --background: #f8fafc;
   --foreground: #171717;
@@ -240,6 +242,23 @@ a:focus-visible {
     animation: toast-progress linear forwards;
   }
 
+  @keyframes sale-confetti-fall {
+    0% { opacity: 0; transform: translate3d(0, -10vh, 0) rotate(0deg); }
+    12% { opacity: 1; }
+    100% { opacity: 0; transform: translate3d(0, 105vh, 0) rotate(720deg); }
+  }
+  .sale-confetti {
+    animation: sale-confetti-fall var(--duration, 2s) linear var(--delay, 0s) forwards;
+  }
+  @keyframes sale-success-pop {
+    0% { opacity: 0; transform: scale(0.92) translateY(8px); }
+    70% { opacity: 1; transform: scale(1.02) translateY(0); }
+    100% { opacity: 1; transform: scale(1) translateY(0); }
+  }
+  .sale-success-pop {
+    animation: sale-success-pop 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
   /* Glassy light-sweep shimmer used by skeleton/loading placeholders */
   @keyframes shimmer {
     0% { background-position: 150% 0; }
@@ -277,6 +296,8 @@ a:focus-visible {
   .animate-shimmer,
   .animate-toast-in,
   .animate-toast-progress,
+  .sale-confetti,
+  .sale-success-pop,
   .animate-spin {
     animation: none !important;
   }

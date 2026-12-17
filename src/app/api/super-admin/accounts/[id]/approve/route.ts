@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
 import { sanitizeError } from '@/lib/security';
-import { randomBytes } from 'node:crypto';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { isSuperAdmin, superAdminProfileId, platformAudit } from '@/lib/super-admin';
 
 function tempPassword(): string {
-  return 'MF@' + randomBytes(5).toString('hex');
+  const bytes = crypto.getRandomValues(new Uint8Array(5));
+  return 'MF@' + Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 /** Create the owner auth user: invite by email, or (no SMTP) create with a one-time provisional password. */

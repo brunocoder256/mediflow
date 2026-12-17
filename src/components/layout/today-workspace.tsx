@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { cachedFetch } from "@/lib/offline/cached-fetch";
@@ -149,10 +150,9 @@ export function TodayWorkspace({ data, pendingCount }: TodayWorkspaceProps) {
       </CardHeader>
       <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {tasks.length ? tasks.map((task) => (
-          <button
+          <Link
             key={task.id}
-            type="button"
-            onClick={() => window.location.assign(task.href)}
+            href={task.href}
             className="group flex h-full flex-col items-start gap-2 rounded-lg border p-3 text-left transition-colors hover:bg-accent"
           >
             <div className="flex w-full items-center justify-between gap-2">
@@ -169,14 +169,13 @@ export function TodayWorkspace({ data, pendingCount }: TodayWorkspaceProps) {
               Open
               <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
             </span>
-          </button>
+          </Link>
         )) : (
           <p className="text-sm text-muted-foreground">No role-specific shortcuts available for this account.</p>
         )}
         {pendingCount > 0 && (
-          <button
-            type="button"
-            onClick={() => window.location.assign("/sync")}
+          <Link
+            href="/sync"
             className="group flex h-full flex-col items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-left transition-colors hover:bg-amber-100"
           >
             <div className="flex w-full items-center justify-between gap-2">
@@ -186,7 +185,7 @@ export function TodayWorkspace({ data, pendingCount }: TodayWorkspaceProps) {
             <p className="text-sm font-medium">Offline sales waiting</p>
             <p className="text-xs text-muted-foreground">Open Sync Center to push them when online.</p>
             <span className="mt-auto flex items-center gap-1 text-xs font-medium text-amber-700">Review <ArrowRight className="h-3 w-3" /></span>
-          </button>
+          </Link>
         )}
       </CardContent>
     </Card>

@@ -21,7 +21,7 @@ export function CtaSection() {
             <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
               <Link
                 href="/auth/signup"
-                className="btn-lift group inline-flex w-full items-center justify-center gap-2 rounded-lg bg-white px-7 py-3.5 text-sm font-bold text-teal-800 shadow-lg hover:bg-teal-50 sm:w-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-teal-700"
+                className="btn-lift group inline-flex w-full items-center justify-center gap-2 rounded-lg bg-white px-7 py-3.5 text-sm font-bold text-teal-800 shadow-lg hover:bg-teal-50 sm:w-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-teal-700 dark:bg-slate-950"
               >
                 Create Your Account
                 <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />

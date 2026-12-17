@@ -25,10 +25,16 @@ start-server.log
 
 # local env files
 .env*.local
+.dev.vars
 !.env.example
 
 # vercel
 .vercel
+
+# cloudflare / opennext
+.open-next/
+.wrangler/
+cloudflare-env.d.ts
 
 # typescript
 *.tsbuildinfo

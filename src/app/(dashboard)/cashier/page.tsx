@@ -74,7 +74,7 @@ export default function CashierPage(){
         setHandovers([]);
       }
     }catch{
-      toast({ title: "Unable to load bills", description: "Cashier requires a connection — reconnect and retry.", variant: "error" });
+      toast({ title: "Bills aren't available right now", description: "Reconnect to the internet and try again.", variant: "error" });
     }finally{ setListBusy(false); }
   },[branchId, handoverRequired, toast]);
 
@@ -90,7 +90,7 @@ export default function CashierPage(){
       setError("");
       setPaymentMethod('CASH'); setAmountReceived(""); setPaymentRef(""); setSplitMode(false);
       setSplitPayments([{ id:genOpId(), method:'CASH', amount:String(sale?.total ?? b.total), reference:'' }]);
-    }catch(e:any){ toast({ title:"Failed to open bill", description:e.message, variant:"error" }); }
+    }catch(e:any){ toast({ title:"We couldn't open this bill", description:"Please try again.", variant:"error" }); }
   };
 
   const closeBill=()=>{ setSelected(null); setError(""); };

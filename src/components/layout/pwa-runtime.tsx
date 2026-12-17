@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { bootstrapOfflineData } from "@/lib/offline/bootstrap";
 import { isServerReachable, startConnectivityMonitor } from "@/lib/offline/connectivity";
 import { scheduleBackgroundSync } from "@/lib/offline/sync";
+import { getActiveIdentity, getActiveIdentityMode } from "@/lib/offline/identity";
 import { renewOfflineSessionSignal } from "@/lib/offline/session-signal";
 import {
   activatePwaUpdate,
@@ -31,11 +32,14 @@ export function PwaRuntime() {
       },
     });
     void requestPersistentStorage();
-    renewOfflineSessionSignal();
+    const renewOfflineGrant = () => {
+      if (getActiveIdentityMode() === "offline") renewOfflineSessionSignal(getActiveIdentity());
+    };
+    renewOfflineGrant();
     startConnectivityMonitor();
     void prepare();
     void scheduleBackgroundSync();
-    const sessionRenewal = window.setInterval(renewOfflineSessionSignal, 60 * 60 * 1000);
+    const sessionRenewal = window.setInterval(renewOfflineGrant, 60 * 60 * 1000);
 
     const onOnline = () => {
       void prepare();

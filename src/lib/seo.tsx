@@ -6,7 +6,7 @@ import type { Metadata } from "next";
 export const SITE_NAME = "MediFlow IQ";
 export const SITE_TAGLINE = "Pharmacy Management, Simplified.";
 export const SITE_URL =
-  process.env.NEXT_PUBLIC_SITE_URL ?? "https://mediflow.vercel.app";
+  process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.mediflowiq.online";
 export const SITE_DESCRIPTION =
   "MediFlow IQ is a modern pharmacy and drug-shop management system for sales, inventory, purchasing, customers, suppliers, expenses and reports — one connected platform.";
 export const OG_IMAGE = "/Mediflow IQ logo.png";

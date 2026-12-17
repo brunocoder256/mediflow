@@ -190,7 +190,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   {
     id: "notifications",
     title: "Notifications",
-    summary: "The bell at the top tells you what needs attention.",
+    summary: "The bell at the top shows updates and items ready for review.",
     bullets: [
       "Low-stock and expiring items raise alerts so you can reorder in time.",
       "Pending purchase approvals and queued offline work are surfaced here.",

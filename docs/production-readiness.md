@@ -1,14 +1,16 @@
 # Production Readiness — MediFlow V1 Phase 7
 
-## Deployment (Vercel + Supabase, mediflow.vercel.app)
-- **GitHub → Vercel**: connect repo, set root `mediflow`, framework Next.js, build `npm run build`, Node 20
-- **Env (Vercel Dashboard → Settings → Environment Variables):**
-  - `NEXT_PUBLIC_SUPABASE_URL` (publishable)
+## Deployment (Cloudflare Workers + Supabase, mediflowiq.online)
+- **Build & deploy**: `npm run deploy` runs the OpenNext build and uploads the Worker (`wrangler.jsonc`, `worker.ts`); Vercel is no longer used
+- **Public build-time vars (`.env.local` / `.dev.vars`):**
+  - `NEXT_PUBLIC_SUPABASE_URL`
   - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
-  - `SUPABASE_SECRET_KEY` (server only, never `NEXT_PUBLIC`)
-  - `SUPABASE_URL` duplicate for server client if needed
+  - `NEXT_PUBLIC_VAPID_PUBLIC_KEY`
+  - `NEXT_PUBLIC_SITE_URL` / `NEXT_PUBLIC_APP_URL` / `CORS_ORIGINS` (also in `wrangler.jsonc` vars)
+- **Worker secrets:** `SUPABASE_SECRET_KEY` (server only, never `NEXT_PUBLIC`), `VAPID_PRIVATE_KEY`, `CRON_SECRET`
+- **Cron**: `wrangler.jsonc` schedules `*/5 * * * *`; `worker.ts` calls `/api/push/dispatch` with `CRON_SECRET`
 - **Supabase**: run migrations in order `supabase/migrations/*.sql` via `supabase db push` or Dashboard SQL editor; enable RLS (already enabled per table); verify `get_user_org_id()` + `get_user_branch_ids()` policies; no service-role key in `src/lib/supabase/client.ts` (only publishable) `src/lib/supabase/client.ts:1`
-- **Domain**: Vercel → Domains → add `mediflow.vercel.app` (auto) + custom if owned; HTTPS enforced
+- **Domain**: custom domain `mediflowiq.online` is attached to the Worker; HTTPS enforced
 - **Verify**: `npm run typecheck && npm run lint && npm run build && npm test` locally; `npm run test:e2e` with Playwright (requires dev server)
 - **Post-deploy smoke**: login → open register 100k → receive BATCH-A/B → sell 120 FEFO → receipt → sales history → return 5 → stock count variance → close cash → reports reconcile → transfer → disposal
 
@@ -29,10 +31,9 @@
 
 ## PWA Verification
 - `public/manifest.json:1` standalone, theme `#0f766e`, icons 192/512 maskable
-- `public/sw.js:1` install shell `[ "/", "/dashboard", "/offline"]`, fetch handler excludes `/api/ supabase /auth/`, cache shell only
-- `src/app/layout.tsx:27` registers `/sw.js` on load, `<link rel="manifest">`, `apple-touch-icon`
-- `public/offline` fallback shell `Offline — POS will queue`
-- Cache strategy: network-first for API, cache-first for shell, no private data cached indiscriminately
+- `src/sw.ts` precaches the app shell and serves navigations from the `mediflow-pages` cache; there is no separate offline fallback page
+- `src/lib/offline/pwa.ts` warms app-shell routes (plus the current URL) while online so saved pages open offline
+- Cache strategy: `StaleWhileRevalidate` for navigations, network-first for API, no private data cached indiscriminately
 - Update: `skipWaiting` + `clients.claim()` on activate
 
 ## Mobile UX Polish (320→1440)

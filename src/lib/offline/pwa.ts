@@ -4,29 +4,6 @@ const SW_URL = "/sw.js";
 const BACKGROUND_SYNC_TAG = "mediflow-sync";
 const PAGES_CACHE_NAME = "mediflow-pages";
 
-const APP_SHELL_ROUTES = [
-  "/dashboard",
-  "/pos",
-  "/inventory",
-  "/products",
-  "/sales",
-  "/purchases",
-  "/suppliers",
-  "/customers",
-  "/returns",
-  "/expenses",
-  "/cash",
-  "/cashier",
-  "/transfers",
-  "/stock-counts",
-  "/reports",
-  "/audit",
-  "/settings",
-  "/users",
-  "/sync",
-  "/help",
-];
-
 const DYNAMIC_CACHE_NAMES = [
   PAGES_CACHE_NAME,
   "mediflow-api",
@@ -71,18 +48,32 @@ export function registerServiceWorker(handlers: PwaUpdateHandlers = {}): Promise
   }
   if (registrationPromise) return registrationPromise;
 
+  const activateWaiting = (registration: ServiceWorkerRegistration) => {
+    if (!registration.waiting) return;
+    registration.waiting.postMessage({ type: "MEDIFLOW_SKIP_WAITING" });
+  };
+
   registrationPromise = navigator.serviceWorker.register(SW_URL, { scope: "/" }).then((registration) => {
     activeRegistration = registration;
 
+    // Push delivery is handled by the active worker. If a newer worker is
+    // waiting to take over, activate it instead of leaving devices on an old
+    // worker that may not have a push listener.
+    activateWaiting(registration);
     if (registration.waiting) notifyUpdateHandlers();
     registration.addEventListener("updatefound", () => {
       const installing = registration.installing;
       if (!installing) return;
       installing.addEventListener("statechange", () => {
-        if (installing.state === "installed" && navigator.serviceWorker.controller) notifyUpdateHandlers();
+        if (installing.state !== "installed") return;
+        if (navigator.serviceWorker.controller) {
+          installing.postMessage({ type: "MEDIFLOW_SKIP_WAITING" });
+          notifyUpdateHandlers();
+        }
       });
     });
 
+    registration.update().catch(() => {});
     return registration;
   }).catch(() => null);
 
@@ -148,10 +139,21 @@ async function mapWithConcurrency<T>(items: string[], limit: number, task: (item
 }
 
 export async function warmAppShell(): Promise<number> {
+  return warmPublicShell();
+}
+
+// Only public shell pages are persisted. Private navigation and RSC responses
+// are network-only; private offline data is read from the owner-scoped Dexie
+// cache after the dashboard has established the account identity.
+const PUBLIC_SHELL_ROUTES = ["/", "/auth/login"];
+
+export async function warmPublicShell(): Promise<number> {
   if (typeof window === "undefined" || !navigator.onLine || !("caches" in window)) return 0;
   let stored = 0;
 
-  await mapWithConcurrency(APP_SHELL_ROUTES, 4, async (route) => {
+  const routes = PUBLIC_SHELL_ROUTES;
+
+  await mapWithConcurrency(routes, 3, async (route) => {
     try {
       const response = await fetch(route, {
         credentials: "same-origin",
@@ -167,6 +169,34 @@ export async function warmAppShell(): Promise<number> {
   });
 
   return stored;
+}
+
+const SESSION_CACHE_NAMES = [
+  "mediflow-api",
+  "mediflow-rsc",
+  "apis",
+  "next-data",
+  "others",
+  "cross-origin",
+];
+
+export async function clearSessionCaches(): Promise<void> {
+  if (typeof window === "undefined" || !("caches" in window)) return;
+  await Promise.all(SESSION_CACHE_NAMES.map((name) => caches.delete(name).catch(() => false)));
+  await Promise.all(["pages-rsc", "pages-rsc-prefetch"].map((name) => caches.delete(name).catch(() => false)));
+  await Promise.all([PAGES_CACHE_NAME, "pages"].map(async (name) => {
+    try {
+      const cache = await caches.open(name);
+      const requests = await cache.keys();
+      await Promise.all(requests.map((request) => {
+        const path = new URL(request.url).pathname;
+        const isPublicShell = path === "/" || path === "/auth/login";
+        return isPublicShell ? Promise.resolve(false) : cache.delete(request);
+      }));
+    } catch {
+      // Cache cleanup must not prevent account logout or sign-in.
+    }
+  }));
 }
 
 export async function clearPwaPageCaches(): Promise<void> {

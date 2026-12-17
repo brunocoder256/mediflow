@@ -9,7 +9,7 @@ import { StatCard } from "@/components/ui/stat-card";
 import { RefreshCw, Clock, Cloud, CloudOff, Wifi, WifiOff, AlertTriangle, CheckCircle2, CloudSync } from "lucide-react";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { db } from "@/lib/offline/db";
-import { processSyncQueue } from "@/lib/offline/sync";
+import { listCurrentSyncQueue, processSyncQueue } from "@/lib/offline/sync";
 import { getPwaStorageStatus, requestPersistentStorage, type PwaStorageStatus } from "@/lib/offline/pwa";
 
 function formatPayload(p:any){
@@ -34,7 +34,7 @@ export default function SyncPage(){
   const formatMb=(bytes:number)=> `${(bytes/1024/1024).toFixed(1)} MB`;
 
   const load=React.useCallback(async()=>{
-    const all=await db.syncQueue.toArray();
+    const all=await listCurrentSyncQueue();
     // newest first
     all.sort((a,b)=> new Date(b.created_at).getTime()-new Date(a.created_at).getTime());
     setQueue(all);
@@ -63,7 +63,7 @@ export default function SyncPage(){
 
   return (
     <div className="space-y-6">
-      <PageHeader icon={CloudSync} title="Sync Center" description="ONLINE / OFFLINE / SYNCING / SYNC_ERROR — queue survives offline POS">
+      <PageHeader icon={CloudSync} title="Sync Center" description="Online, offline, syncing, or needs review — your offline work stays queued">
         <div className="flex gap-2"><Button variant="outline" onClick={load}><RefreshCw className="h-4 w-4 mr-2"/>Refresh</Button><Button onClick={handleSync} disabled={!isOnline} loading={syncing} loadingLabel="Syncing...">Sync Now</Button></div>
       </PageHeader>
 
@@ -76,10 +76,10 @@ export default function SyncPage(){
 
       {failed>0 && (
         <Card className="border-amber-200 bg-amber-50">
-          <CardHeader><CardTitle className="flex items-center gap-2 text-amber-800"><AlertTriangle className="h-5 w-5"/> Conflicts Need Attention</CardTitle><CardDescription className="text-amber-700">Server is authoritative. Failed sales were not created — stock changed while offline, expired batches excluded, or discount exceeded permission.</CardDescription></CardHeader>
+          <CardHeader><CardTitle className="flex items-center gap-2 text-amber-800"><AlertTriangle className="h-5 w-5"/> A few items to review</CardTitle><CardDescription className="text-amber-700">These items need a quick check before syncing. Nothing was created twice, and your stock records remain authoritative.</CardDescription></CardHeader>
           <CardContent className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={handleSync} disabled={!isOnline} loading={syncing} loadingLabel="Retrying...">Retry All Pending</Button>
-            <Button variant="ghost" size="sm" onClick={handleClearFailed}>Dismiss All Failed</Button>
+            <Button variant="ghost" size="sm" onClick={handleClearFailed}>Clear reviewed items</Button>
             <span className="text-xs text-muted-foreground py-2">Retrying a duplicate operation_id is safe — server returns existing sale (one sale only).</span>
           </CardContent>
         </Card>

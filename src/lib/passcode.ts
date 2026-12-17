@@ -1,44 +1,76 @@
 "use client";
 
-// Offline passcode access.
-//
-// Lets a user sign in WHILE OFFLINE using a short numeric passcode, without a
-// live Supabase server session. The passcode is the gate that lets the app
-// render from its cached offline data (Dexie) and keeps a shared terminal from
-// leaking one cashier's session to another.
-//
-// Security model:
-//  - The passcode is never stored in plaintext. It is hashed with PBKDF2
-//    (WebCrypto) + a random per-user salt.
-//  - A small encrypted "vault" (email + password) is stored so the app can
-//    silently re-establish the REAL server session when the device comes back
-//    online. The vault is encrypted with a key derived from the passcode, so
-//    it is unreachable without the passcode.
-//  - A signed "offline session" browser signal lets middleware allow navigation
-//    into the app shell while offline. It does NOT grant data access — the real
-//    server APIs still reject without a live session (offline reads come from
-//    the local Dexie cache).
-
-import { readUserContext } from "@/lib/offline/user-context";
+import {
+  getIdentityScope,
+  normalizeIdentity,
+  type SessionIdentity,
+} from "@/lib/offline/identity";
 import {
   authorizeOfflineSessionSignal,
   expireOfflineSessionSignal,
+  getOfflineSessionIdentity,
   isOfflineSessionAuthorized,
 } from "@/lib/offline/session-signal";
 
-const PASSCODE_KEY = "mediflow_passcode_v1";
-const VAULT_KEY = "mediflow_passcode_vault_v1";
-const REAUTH_KEY = "mediflow_reauth_token";
+const PASSCODE_INDEX_KEY = "mediflow_passcode_accounts_v2";
+const PASSCODE_PREFIX = "mediflow_passcode_v2:";
+const VAULT_PREFIX = "mediflow_passcode_vault_v2:";
+const REAUTH_PREFIX = "mediflow_reauth_token_v2:";
+const LEGACY_KEYS = ["mediflow_passcode_v1", "mediflow_passcode_vault_v1", "mediflow_reauth_token"];
 
 const MAX_ATTEMPTS = 5;
-const LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
+const LOCKOUT_MS = 15 * 60 * 1000;
 const VAULT_IV_LENGTH = 12;
 
 interface PasscodeRecord {
-  salt: string; // base64
-  hash: string; // base64
+  salt: string;
+  hash: string;
   attempts: number;
-  locked_until?: number; // epoch ms
+  locked_until?: number;
+  owner: SessionIdentity;
+}
+
+interface ReauthRecord {
+  email: string;
+  refresh_token: string;
+  identity_scope: string;
+  auth_user_id: string;
+}
+
+function accountKey(prefix: string, identity: SessionIdentity): string {
+  return `${prefix}${identity.user_id}:${identity.organization_id}`;
+}
+
+function readIndex(): string[] {
+  try {
+    const raw = window.localStorage.getItem(PASSCODE_INDEX_KEY);
+    if (!raw) return [];
+    const value = JSON.parse(raw);
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeIndex(userIds: string[]): void {
+  window.localStorage.setItem(PASSCODE_INDEX_KEY, JSON.stringify([...new Set(userIds)]));
+}
+
+function readRecord(identity: SessionIdentity): PasscodeRecord | null {
+  try {
+    const raw = window.localStorage.getItem(accountKey(PASSCODE_PREFIX, identity));
+    if (!raw) return null;
+    const record = JSON.parse(raw) as PasscodeRecord;
+    const owner = normalizeIdentity(record.owner);
+    if (!owner || getIdentityScope(owner) !== getIdentityScope(identity)) return null;
+    return { ...record, owner };
+  } catch {
+    return null;
+  }
+}
+
+function writeRecord(identity: SessionIdentity, record: PasscodeRecord): void {
+  window.localStorage.setItem(accountKey(PASSCODE_PREFIX, identity), JSON.stringify(record));
 }
 
 function bufToB64(buf: ArrayBuffer): string {
@@ -57,22 +89,11 @@ function b64ToBuf(b64: string): ArrayBuffer {
 
 async function pbkdf2(password: string, saltB64: string): Promise<string> {
   const enc = new TextEncoder();
-  const keyMaterial = await crypto.subtle.importKey(
-    "raw",
-    enc.encode(password),
-    "PBKDF2",
-    false,
-    ["deriveBits"]
-  );
+  const keyMaterial = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
-    {
-      name: "PBKDF2",
-      hash: "SHA-256",
-      salt: b64ToBuf(saltB64),
-      iterations: 100_000,
-    },
+    { name: "PBKDF2", hash: "SHA-256", salt: b64ToBuf(saltB64), iterations: 100_000 },
     keyMaterial,
-    256
+    256,
   );
   return bufToB64(bits);
 }
@@ -83,170 +104,248 @@ function randomB64(bytes: number): string {
   return bufToB64(buf.buffer);
 }
 
-function readRecord(): PasscodeRecord | null {
-  try {
-    const raw = window.localStorage.getItem(PASSCODE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as PasscodeRecord;
-  } catch {
-    return null;
-  }
+function passcodeMaterial(code: string, identity: SessionIdentity): string {
+  return `${code}\u0000${getIdentityScope(identity)}`;
 }
 
-function writeRecord(rec: PasscodeRecord): void {
-  window.localStorage.setItem(PASSCODE_KEY, JSON.stringify(rec));
+function equalHash(left: string, right: string): boolean {
+  if (left.length !== right.length) return false;
+  let difference = 0;
+  for (let i = 0; i < left.length; i++) difference |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return difference === 0;
 }
 
-/** True once the user on this device has a configured passcode. */
-export function hasPasscode(): boolean {
-  return readRecord() !== null;
+export function hasPasscode(identity?: SessionIdentity | null): boolean {
+  if (typeof window === "undefined") return false;
+  if (identity) return readRecord(identity) !== null;
+  return readIndex().some((accountId) => {
+    try {
+      return window.localStorage.getItem(`${PASSCODE_PREFIX}${accountId}`) !== null;
+    } catch {
+      return false;
+    }
+  });
 }
 
-/** True when the dev has a configured passcode AND a matching cached user context. */
 export function canSignInOffline(): boolean {
-  return hasPasscode() && readUserContext() !== null;
+  return hasPasscode();
 }
 
-/**
- * Configure a new passcode (or replace an existing one). Must be exactly 4
- * digits. Also (re)encrypts the credential vault with the new passcode.
- */
 export async function setPasscode(
   email: string,
   password: string | null | undefined,
-  code: string
+  code: string,
+  identityValue: SessionIdentity | null | undefined,
 ): Promise<{ ok: boolean; error?: string }> {
-  if (!/^\d{4}$/.test(code)) {
-    return { ok: false, error: "Passcode must be exactly 4 digits." };
-  }
+  const identity = normalizeIdentity(identityValue);
+  if (!identity) return { ok: false, error: "A verified account identity is required to configure offline access." };
+  if (!/^\d{4}$/.test(code)) return { ok: false, error: "Passcode must be exactly 4 digits." };
+  if (typeof window === "undefined") return { ok: false, error: "Browser storage is unavailable." };
+
   const salt = randomB64(16);
-  const hash = await pbkdf2(code, salt);
-  writeRecord({ salt, hash, attempts: 0 });
-  // Re-encrypt the credential vault (kept in lock-step with the passcode).
-  if (email && password) {
-    await encryptVault(email, password, code);
-  }
+  const hash = await pbkdf2(passcodeMaterial(code, identity), salt);
+  writeRecord(identity, { salt, hash, attempts: 0, owner: identity });
+  writeIndex([...readIndex(), `${identity.user_id}:${identity.organization_id}`]);
+
+  const vaultKey = accountKey(VAULT_PREFIX, identity);
+  window.localStorage.removeItem(vaultKey);
+  if (email && password) await encryptVault(identity, email, password, code);
   return { ok: true };
 }
 
 export async function verifyPasscode(
-  code: string
-): Promise<{ ok: boolean; error?: string; email?: string; password?: string }> {
-  const rec = readRecord();
-  if (!rec) return { ok: false, error: "No passcode configured." };
-
-  if (rec.locked_until && Date.now() < rec.locked_until) {
-    const mins = Math.ceil((rec.locked_until - Date.now()) / 60_000);
-    return { ok: false, error: `Too many attempts. Try again in ${mins} min.` };
+  code: string,
+  expectedAuthUserId?: string,
+  expectedEmail?: string,
+): Promise<{
+  ok: boolean;
+  error?: string;
+  email?: string;
+  password?: string;
+  identity?: SessionIdentity;
+}> {
+  if (typeof window === "undefined") return { ok: false, error: "Browser storage is unavailable." };
+  if (!expectedAuthUserId && !expectedEmail?.trim()) {
+    return { ok: false, error: "Enter the email address linked to this offline account." };
   }
 
-  const hash = await pbkdf2(code, rec.salt);
-  if (hash !== rec.hash) {
-    const attempts = rec.attempts + 1;
-    const next: PasscodeRecord = { ...rec, attempts };
-    if (attempts >= MAX_ATTEMPTS) {
-      next.locked_until = Date.now() + LOCKOUT_MS;
-      next.attempts = 0;
+  const matches: PasscodeRecord[] = [];
+  const candidateKeys = Object.keys(window.localStorage).filter((key) => key.startsWith(PASSCODE_PREFIX));
+  for (const key of candidateKeys) {
+    let record: PasscodeRecord | null = null;
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(key) ?? "null") as PasscodeRecord | null;
+      const owner = normalizeIdentity(parsed?.owner);
+      if (
+        !parsed ||
+        !owner ||
+        (expectedAuthUserId && owner.auth_user_id !== expectedAuthUserId) ||
+        (expectedEmail && owner.email?.trim().toLowerCase() !== expectedEmail.trim().toLowerCase())
+      ) continue;
+      record = { ...parsed, owner };
+    } catch {
+      continue;
     }
-    writeRecord(next);
+    if (!record) continue;
+
+    if (record.locked_until && Date.now() < record.locked_until) continue;
+    const hash = await pbkdf2(passcodeMaterial(code, record.owner), record.salt);
+    if (equalHash(hash, record.hash)) matches.push(record);
+  }
+
+  if (matches.length > 1) {
+    return { ok: false, error: "This passcode matches more than one account. Configure a unique passcode for each account." };
+  }
+  const matched = matches[0];
+  if (!matched) {
+    await recordFailedAttempt(code, expectedAuthUserId, expectedEmail);
+    if (candidateKeys.length === 0) {
+      return { ok: false, error: "Offline access is not configured for a verified account on this device." };
+    }
     return { ok: false, error: "Incorrect passcode." };
   }
 
-  writeRecord({ ...rec, attempts: 0, locked_until: undefined });
-  const creds = await decryptVault(code);
-  return { ok: true, email: creds?.email, password: creds?.password };
-}
-
-export function clearPasscode(): void {
-  try {
-    window.localStorage.removeItem(PASSCODE_KEY);
-    window.localStorage.removeItem(VAULT_KEY);
-    window.localStorage.removeItem(REAUTH_KEY);
-    expireOfflineSessionSignal();
-  } catch {
-    /* ignore */
+  writeRecord(matched.owner, { ...matched, attempts: 0, locked_until: undefined });
+  const vault = await decryptVault(matched.owner, code);
+  if (vault?.identity && getIdentityScope(vault.identity) !== getIdentityScope(matched.owner)) {
+    return { ok: false, error: "The saved offline credentials belong to a different account." };
   }
+  return {
+    ok: true,
+    email: vault?.email,
+    password: vault?.password,
+    identity: matched.owner,
+  };
 }
 
-// --- Re-auth token (silent online refresh) --------------------------------------
-
-/**
- * Store the current user's email + Supabase refresh token so the app can, when
- * it comes back online with no live session (offline passcode mode), silently
- * re-establish the REAL server session via setSession — no password prompt, no
- * data loss. Overwritten on each login so it never points at a stale user.
- */
-export function storeReauthToken(refresh_token: string, email: string): void {
-  try {
-    window.localStorage.setItem(
-      REAUTH_KEY,
-      JSON.stringify({ email: email.trim().toLowerCase(), refresh_token })
-    );
-  } catch {
-    /* ignore */
-  }
-}
-
-export function readReauthToken(): { email: string; refresh_token: string } | null {
-  try {
-    const raw = window.localStorage.getItem(REAUTH_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { email?: string; refresh_token?: string };
-    if (parsed && parsed.email && parsed.refresh_token) {
-      return { email: parsed.email, refresh_token: parsed.refresh_token };
+async function recordFailedAttempt(code: string, expectedAuthUserId?: string, expectedEmail?: string): Promise<void> {
+  const candidateKeys = Object.keys(window.localStorage).filter((key) => key.startsWith(PASSCODE_PREFIX));
+  for (const key of candidateKeys) {
+    try {
+      const record = JSON.parse(window.localStorage.getItem(key) ?? "null") as PasscodeRecord | null;
+      const owner = normalizeIdentity(record?.owner);
+      if (
+        !record ||
+        !owner ||
+        (expectedAuthUserId && owner.auth_user_id !== expectedAuthUserId) ||
+        (expectedEmail && owner.email?.trim().toLowerCase() !== expectedEmail.trim().toLowerCase())
+      ) continue;
+      const hash = await pbkdf2(passcodeMaterial(code, owner), record.salt);
+      if (equalHash(hash, record.hash)) continue;
+      const attempts = (record.attempts ?? 0) + 1;
+      writeRecord(owner, {
+        ...record,
+        owner,
+        attempts: attempts >= MAX_ATTEMPTS ? 0 : attempts,
+        locked_until: attempts >= MAX_ATTEMPTS ? Date.now() + LOCKOUT_MS : undefined,
+      });
+    } catch {
+      // Ignore corrupt records; they cannot authorize offline access.
     }
-    return null;
-  } catch {
-    return null;
   }
 }
 
-export function clearReauthToken(): void {
+export function clearPasscode(identity?: SessionIdentity | null): void {
+  if (typeof window === "undefined") return;
   try {
-    window.localStorage.removeItem(REAUTH_KEY);
+    if (identity) {
+      const grant = getOfflineSessionIdentity();
+      if (grant && getIdentityScope(grant) === getIdentityScope(identity)) expireOfflineSessionSignal();
+      window.localStorage.removeItem(accountKey(PASSCODE_PREFIX, identity));
+      window.localStorage.removeItem(accountKey(VAULT_PREFIX, identity));
+      window.localStorage.removeItem(accountKey(REAUTH_PREFIX, identity));
+      writeIndex(readIndex().filter((accountId) => accountId !== `${identity.user_id}:${identity.organization_id}`));
+    } else {
+      for (const key of Object.keys(window.localStorage)) {
+        if ([PASSCODE_PREFIX, VAULT_PREFIX, REAUTH_PREFIX].some((prefix) => key.startsWith(prefix))) {
+          window.localStorage.removeItem(key);
+        }
+      }
+      window.localStorage.removeItem(PASSCODE_INDEX_KEY);
+      for (const key of LEGACY_KEYS) window.localStorage.removeItem(key);
+      expireOfflineSessionSignal();
+    }
   } catch {
-    /* ignore */
+    // Keep other account records and offline transactions untouched.
   }
 }
 
-// --- Encrypted credential vault -------------------------------------------------
+export function storeReauthToken(
+  refresh_token: string,
+  email: string,
+  identityValue: SessionIdentity | null | undefined,
+): void {
+  const identity = normalizeIdentity(identityValue);
+  if (!identity || typeof window === "undefined") return;
+  try {
+    const record: ReauthRecord = {
+      email: email.trim().toLowerCase(),
+      refresh_token,
+      identity_scope: getIdentityScope(identity) ?? "",
+      auth_user_id: identity.auth_user_id,
+    };
+    window.localStorage.setItem(accountKey(REAUTH_PREFIX, identity), JSON.stringify(record));
+  } catch {
+    // Reauthentication is an optional offline convenience.
+  }
+}
+
+export function readReauthToken(identityValue: SessionIdentity | null | undefined): ReauthRecord | null {
+  const identity = normalizeIdentity(identityValue);
+  if (!identity || typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(accountKey(REAUTH_PREFIX, identity));
+    if (!raw) return null;
+    const record = JSON.parse(raw) as ReauthRecord;
+    if (
+      !record.email ||
+      !record.refresh_token ||
+      record.auth_user_id !== identity.auth_user_id ||
+      record.identity_scope !== getIdentityScope(identity)
+    ) return null;
+    return record;
+  } catch {
+    return null;
+  }
+}
+
+export function clearReauthToken(identity?: SessionIdentity | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (identity) window.localStorage.removeItem(accountKey(REAUTH_PREFIX, identity));
+    window.localStorage.removeItem(LEGACY_KEYS[2]);
+  } catch {
+    // No browser data is removed if storage access fails.
+  }
+}
 
 async function deriveVaultKey(code: string): Promise<CryptoKey> {
   const enc = new TextEncoder();
-  const keyMaterial = await crypto.subtle.importKey(
-    "raw",
-    enc.encode(`mediflow-vault:${code}`),
-    "PBKDF2",
-    false,
-    ["deriveKey"]
-  );
+  const keyMaterial = await crypto.subtle.importKey("raw", enc.encode(`mediflow-vault:${code}`), "PBKDF2", false, ["deriveKey"]);
   return crypto.subtle.deriveKey(
     { name: "PBKDF2", hash: "SHA-256", salt: enc.encode("mediflow-vault-salt"), iterations: 150_000 },
     keyMaterial,
     { name: "AES-GCM", length: 256 },
     false,
-    ["encrypt", "decrypt"]
+    ["encrypt", "decrypt"],
   );
 }
 
 async function encryptVault(
+  identity: SessionIdentity,
   email: string,
   password: string,
-  code: string
+  code: string,
 ): Promise<boolean> {
   try {
     const key = await deriveVaultKey(code);
     const iv = crypto.getRandomValues(new Uint8Array(VAULT_IV_LENGTH));
-    const enc = new TextEncoder();
-    const cipher = await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv },
-      key,
-      enc.encode(JSON.stringify({ email, password }))
-    );
+    const plain = new TextEncoder().encode(JSON.stringify({ email, password, identity }));
+    const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plain);
     const combined = new Uint8Array(iv.length + cipher.byteLength);
     combined.set(iv, 0);
     combined.set(new Uint8Array(cipher), iv.length);
-    window.localStorage.setItem(VAULT_KEY, bufToB64(combined.buffer));
+    window.localStorage.setItem(accountKey(VAULT_PREFIX, identity), bufToB64(combined.buffer));
     return true;
   } catch {
     return false;
@@ -254,34 +353,37 @@ async function encryptVault(
 }
 
 async function decryptVault(
-  code: string
-): Promise<{ email: string; password: string } | null> {
+  identity: SessionIdentity,
+  code: string,
+): Promise<{ email: string; password: string; identity: SessionIdentity } | null> {
   try {
-    const raw = window.localStorage.getItem(VAULT_KEY);
+    const raw = window.localStorage.getItem(accountKey(VAULT_PREFIX, identity));
     if (!raw) return null;
     const combined = new Uint8Array(b64ToBuf(raw));
     const iv = combined.slice(0, VAULT_IV_LENGTH);
     const cipher = combined.slice(VAULT_IV_LENGTH);
     const key = await deriveVaultKey(code);
-    const plain = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv },
-      key,
-      cipher
-    );
-    const parsed = JSON.parse(new TextDecoder().decode(plain));
-    if (parsed && parsed.email) return parsed as { email: string; password: string };
-    return null;
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, cipher);
+    const parsed = JSON.parse(new TextDecoder().decode(plain)) as {
+      email?: unknown;
+      password?: unknown;
+      identity?: unknown;
+    };
+    const vaultIdentity = normalizeIdentity(parsed.identity);
+    if (
+      typeof parsed.email !== "string" ||
+      typeof parsed.password !== "string" ||
+      !vaultIdentity ||
+      getIdentityScope(vaultIdentity) !== getIdentityScope(identity)
+    ) return null;
+    return { email: parsed.email, password: parsed.password, identity: vaultIdentity };
   } catch {
     return null;
   }
 }
 
-// --- Offline session signal -----------------------------------------------------
-// Delegated to src/lib/offline/session-signal.ts (shared with logout.ts).
-
-/** Marks this device as passcode-authorized for offline use (survives page loads). */
-export function authorizeOfflineSession(): void {
-  authorizeOfflineSessionSignal();
+export function authorizeOfflineSession(identity: SessionIdentity): boolean {
+  return authorizeOfflineSessionSignal(identity);
 }
 
 export { isOfflineSessionAuthorized };

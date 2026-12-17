@@ -17,7 +17,7 @@ import { StatCard } from "@/components/ui/stat-card";
 import { Search, Plus, Eye, Edit, Trash2, Ban, RefreshCw, UserCircle, Building2, Users, Phone, Mail, MapPin, Calendar, CreditCard, Receipt, RotateCcw, FileText, Activity, Heart, StickyNote, Download, Upload, Filter, X, ChevronLeft, ChevronRight, AlertTriangle, Check, Printer, ArrowLeftRight, Shield, ShoppingCart } from "lucide-react";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { db } from "@/lib/offline/db";
-import { queueCustomerCreate, queueCustomerUpdate, queueCustomerAction, queueCustomerDelete } from "@/lib/offline/sync";
+import { queueCustomerCreate, queueCustomerUpdate, queueCustomerAction, queueCustomerDelete, getPendingCountByTable } from "@/lib/offline/sync";
 import { usePendingCustomers } from "@/lib/offline/pending-overlay";
 import { cachedFetch } from "@/lib/offline/cached-fetch";
 
@@ -101,8 +101,9 @@ export default function CustomersPage(){
     cachedFetch<any>("/api/settings").then(j=>{ if(j?.branches) setBranches(j.branches); }).catch(()=>{});
   },[]);
   React.useEffect(()=>{
-    (async()=>{ try{ const c=await db.syncQueue.where("table_name").equals("customers").count(); setPendingCount(c);}catch{} })();
-    const id=setInterval(async()=>{ try{ const c=await db.syncQueue.where("table_name").equals("customers").count(); setPendingCount(c);}catch{} },2000);
+    const update=async()=>setPendingCount(await getPendingCountByTable("customers"));
+    void update();
+    const id=setInterval(()=>{ void update(); },2000);
     return()=>clearInterval(id);
   },[]);
 
@@ -291,7 +292,7 @@ export default function CustomersPage(){
       }
       if(!isOnline){
         await queueCustomerCreate(payload);
-        setPendingCount(await db.syncQueue.where("table_name").equals("customers").count());
+        setPendingCount(await getPendingCountByTable("customers"));
         alert("OFFLINE — customer queued locally. Will sync when online. Duplicate prevention via server check on sync.");
         setShowAdd(false); setDupWarn([]); setShowDupPrompt(false);
         setForm({ display_name:"", company_name:"", first_name:"", last_name:"", customer_type:"INDIVIDUAL", phone:"", alternate_phone:"", email:"", address:"", city:"", branch_id:"", credit_limit:"0", tax_id:"", external_reference:"", notes:"", preferred_contact:"PHONE", sms_opt_in:false, email_opt_in:false, marketing_opt_in:false, contact_person:"" });

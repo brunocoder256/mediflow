@@ -18,11 +18,16 @@ import { useOnlineStatus } from "@/hooks/use-online-status";
 import { queuePurchaseCreate, queuePurchaseReceive, queuePurchaseStatus, queuePurchaseCancel, queueSupplierPayment, getPurchasePendingCount } from "@/lib/offline/sync";
 import { cachedFetch, invalidateCache } from "@/lib/offline/cached-fetch";
 import { usePendingPurchases } from "@/lib/offline/pending-overlay";
+import { getActiveIdentity } from "@/lib/offline/identity";
 
 type Purchase = { id:string; purchase_number:string; supplier_id:string; branch_id:string; status:string; total:number; subtotal?:number; discount?:number; tax?:number; created_at:string; ordered_at?:string; received_at?:string; suppliers?:{name:string}; branches?:{name:string}; purchase_items?:any[]; paid_amount?:number; pendingSync?: boolean };
 type Line = { product_id:string; product_name?:string; quantity_ordered:number; unit_cost:number; discount:number; tax:number; search_query?:string };
 
 export default function PurchasesPage(){
+  const identity = getActiveIdentity();
+  const preselectStorageKey = identity
+    ? `mediflow_preselect_supplier:${identity.user_id}:${identity.organization_id}`
+    : null;
   const { isOnline } = useOnlineStatus();
   const [loading,setLoading]=React.useState(true);
   const [tab,setTab]=React.useState("all");
@@ -54,7 +59,11 @@ export default function PurchasesPage(){
   const [searchOpen,setSearchOpen]=React.useState<number|null>(null);
   const [canViewFin,setCanViewFin]=React.useState(true);
   const [supplierHistory,setSupplierHistory]=React.useState<any[]>([]);
+  const [creatingPurchase,setCreatingPurchase]=React.useState(false);
+  const [linePage,setLinePage]=React.useState(1);
   const perPage=20;
+  const linesPerPage=25;
+  const maxLines=300;
   const pendingPurchases = usePendingPurchases();
   const mergedPurchases = React.useMemo<Purchase[]>(()=>{
     if(tab!=="all") return data;
@@ -93,27 +102,27 @@ export default function PurchasesPage(){
     }).catch(()=>{});
   },[]);
 
-  // Supplier page "Create Purchase Order" hands off via ?supplier_id=<id> (and a
-  // legacy localStorage key). Open the create dialog pre-filled once suppliers load.
+  // Supplier page hands off a supplier id by URL or a per-account local key.
   const preselectRef = React.useRef<string|null>(null);
   React.useEffect(()=>{
     try{
       const sp = new URLSearchParams(window.location.search);
       const fromUrl = sp.get("supplier_id");
-      let fromLs: string|null = null; try{ fromLs = localStorage.getItem("mediflow_preselect_supplier"); }catch{}
+      let fromLs: string|null = null;
+      try{ if(preselectStorageKey) fromLs = localStorage.getItem(preselectStorageKey); }catch{}
       const sid = fromUrl || fromLs;
       if(sid) preselectRef.current = sid;
     }catch{}
-  },[]);
+  },[preselectStorageKey]);
   React.useEffect(()=>{
     const sid = preselectRef.current;
     if(!sid || !suppliers.length || !suppliers.some((s:any)=>s.id===sid)) return;
     setForm(f=>({...f, supplier_id: sid}));
     setShowCreate(true);
     preselectRef.current = null;
-    try{ localStorage.removeItem("mediflow_preselect_supplier"); }catch{}
+    try{ if(preselectStorageKey) localStorage.removeItem(preselectStorageKey); }catch{}
     try{ window.history.replaceState({}, "", window.location.pathname); }catch{}
-  },[suppliers]);
+  },[suppliers,preselectStorageKey]);
 
   const fetchAll=React.useCallback(async()=>{
     setLoading(true);
@@ -172,26 +181,79 @@ export default function PurchasesPage(){
     return ()=>{ cancelled=true; };
   },[detailTab, showDetail]);
 
-  const addLine=()=> setForm({...form, lines:[...form.lines, {product_id:"", quantity_ordered:1, unit_cost:0, discount:0, tax:0}]});
-  const updateLine=(i:number, patch:Partial<Line>)=> setForm({...form, lines: form.lines.map((l,idx)=> idx===i ? {...l, ...patch}: l)});
-  const removeLine=(i:number)=> setForm({...form, lines: form.lines.filter((_,idx)=>idx!==i)});
-  const productMatches=(q:string)=>{ const t=(q||"").trim().toLowerCase(); if(!t) return []; return (products||[]).filter((p:any)=>(p.name||"").toLowerCase().includes(t)||(p.sku||"").toLowerCase().includes(t)||(p.barcode||"").toLowerCase().includes(t)||(p.generic_name||"").toLowerCase().includes(t)).slice(0,8); };
+  const addLine=()=> {
+    if(form.lines.length>=maxLines) return alert(`Maximum ${maxLines} lines per purchase order. Split into multiple POs for very large deliveries.`);
+    setForm(f=> ({...f, lines:[...f.lines, {product_id:"", quantity_ordered:1, unit_cost:0, discount:0, tax:0, search_query:""}]}));
+    setLinePage(Math.ceil((form.lines.length+1)/linesPerPage));
+  };
+  const updateLine=(i:number, patch:Partial<Line>)=> setForm(f=> ({...f, lines: f.lines.map((l,idx)=> idx===i ? {...l, ...patch}: l)}));
+  const removeLine=(i:number)=> {
+    setForm(f=> {
+      const lines = f.lines.filter((_,idx)=>idx!==i);
+      return {...f, lines: lines.length ? lines : [{product_id:"", quantity_ordered:1, unit_cost:0, discount:0, tax:0, search_query:""}]};
+    });
+  };
+  const productMatches=(q:string)=>{ const t=(q||"").trim().toLowerCase(); if(!t) return []; return (products||[]).filter((p:any)=>(p.name||"").toLowerCase().includes(t)||(p.sku||"").toLowerCase().includes(t)||(p.barcode||"").toLowerCase().includes(t)||(p.generic_name||"").toLowerCase().includes(t)).slice(0,12); };
+  const totalLinePages=Math.max(1, Math.ceil(form.lines.length/linesPerPage));
+  React.useEffect(()=>{ setLinePage(p=> Math.min(Math.max(1,p), totalLinePages)); },[totalLinePages]);
+  const visibleLineStart=(linePage-1)*linesPerPage;
+  const visibleLines=form.lines.slice(visibleLineStart, visibleLineStart+linesPerPage);
+  const formTotals=React.useMemo(()=>{
+    return form.lines.reduce((acc,l)=>{
+      const qty = Number(l.quantity_ordered||0);
+      const unit = Number(l.unit_cost||0);
+      const disc = Number(l.discount||0);
+      const tax = Number(l.tax||0);
+      acc.subtotal += qty*unit;
+      acc.discount += disc;
+      acc.tax += tax;
+      acc.total += (qty*unit - disc + tax);
+      return acc;
+    }, {subtotal:0, discount:0, tax:0, total:0});
+  },[form.lines]);
 
   const submitCreate=async()=>{
+    if(creatingPurchase) return;
     if(!form.supplier_id || !form.branch_id) return alert("Select supplier & branch");
-    if(form.lines.some(l=>!l.product_id || l.quantity_ordered<=0)) return alert("Fill product & quantity for each line");
-    const payload = {branch_id: form.branch_id, supplier_id: form.supplier_id, items: form.lines, expected_delivery_date: form.expected_delivery_date || undefined, currency: form.currency, payment_terms: form.payment_terms || undefined, notes: form.notes || undefined };
-    if(!isOnline){
-      await queuePurchaseCreate(payload as any);
-      alert("Offline — purchase queued locally. Will sync when online. Status: Pending Sync");
+    if(form.lines.length>maxLines) return alert(`Maximum ${maxLines} lines per purchase order.`);
+    const invalidLine = form.lines.findIndex(l=>!l.product_id || !Number.isFinite(Number(l.quantity_ordered)) || Number(l.quantity_ordered)<=0);
+    if(invalidLine>=0){ setLinePage(Math.floor(invalidLine/linesPerPage)+1); return alert(`Line ${invalidLine+1}: select a product and enter a quantity greater than 0.`); }
+    const items = form.lines.map(l=>({
+      product_id: l.product_id,
+      quantity_ordered: Math.max(1, Math.trunc(Number(l.quantity_ordered)||0)),
+      unit_cost: Math.max(0, Number(l.unit_cost)||0),
+      discount: Math.max(0, Number(l.discount)||0),
+      tax: Math.max(0, Number(l.tax)||0),
+    }));
+    const operationId = crypto.randomUUID();
+    const payload = {branch_id: form.branch_id, supplier_id: form.supplier_id, items, expected_delivery_date: form.expected_delivery_date || undefined, currency: form.currency, payment_terms: form.payment_terms || undefined, notes: form.notes || undefined, operation_id: operationId };
+    setCreatingPurchase(true);
+    try{
+      if(!isOnline){
+        await queuePurchaseCreate(payload as any);
+        alert("Offline — purchase queued locally. Will sync when online. Status: Pending Sync");
+        setShowCreate(false);
+        setForm({supplier_id: suppliers[0]?.id ?? "", branch_id: branches[0]?.id ?? form.branch_id, expected_delivery_date:"", currency:"UGX", payment_terms:"", notes:"", lines:[{product_id:"", quantity_ordered:1, unit_cost:0, discount:0, tax:0, search_query:""}]});
+        setLinePage(1);
+        setPendingCount(c=>c+1);
+        return;
+      }
+      const r=await fetch("/api/purchases",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      const text=await r.text();
+      let j:any=null;
+      if(text){
+        try{ j=JSON.parse(text); }catch{ j=null; }
+      }
+      if(!r.ok) { alert(j?.error || `Failed to create purchase order (${r.status})`); return; }
       setShowCreate(false);
       setForm({supplier_id: suppliers[0]?.id ?? "", branch_id: branches[0]?.id ?? form.branch_id, expected_delivery_date:"", currency:"UGX", payment_terms:"", notes:"", lines:[{product_id:"", quantity_ordered:1, unit_cost:0, discount:0, tax:0, search_query:""}]});
-      setPendingCount(c=>c+1);
-      return;
+      setLinePage(1);
+      fetchAll();
+    }catch(e:any){
+      alert(e?.message || "Network error while creating the purchase order.");
+    }finally{
+      setCreatingPurchase(false);
     }
-    const r=await fetch("/api/purchases",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
-    const j=await r.json();
-    if(!r.ok) alert(j.error); else { setShowCreate(false); setForm({supplier_id: suppliers[0]?.id ?? "", branch_id: branches[0]?.id ?? form.branch_id, expected_delivery_date:"", currency:"UGX", payment_terms:"", notes:"", lines:[{product_id:"", quantity_ordered:1, unit_cost:0, discount:0, tax:0, search_query:""}]}); fetchAll(); }
   };
 
   const openDetail=async(p:Purchase)=>{
@@ -463,7 +525,7 @@ export default function PurchasesPage(){
       </Tabs>
 
       {/* CREATE PO */}
-      <Dialog open={showCreate} onOpenChange={setShowCreate}>
+      <Dialog open={showCreate} onOpenChange={(o)=>{ if(creatingPurchase) return; setShowCreate(o); }}>
         <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto bg-card">
           <DialogHeader><DialogTitle>Create Purchase Order</DialogTitle><DialogDescription>Step 1 Supplier → Step 2 Branch → Step 3 Products → Step 4 Costs → Step 5 Terms → Review. Stock NOT added until Goods Receipt.</DialogDescription></DialogHeader>
           <div className="space-y-4">
@@ -478,9 +540,12 @@ export default function PurchasesPage(){
             </div>
             <div><Label>Notes</Label><Input value={form.notes} onChange={e=>setForm({...form, notes:e.target.value})} placeholder="Delivery instructions, reference..."/></div>
             <div className="space-y-3">
-              <div className="flex items-center justify-between"><h4 className="font-medium flex items-center gap-2"><Package className="h-4 w-4"/>Products</h4><Button variant="outline" size="sm" onClick={addLine}>Add Line</Button></div>
+              <div className="flex items-center justify-between gap-2 flex-wrap"><h4 className="font-medium flex items-center gap-2"><Package className="h-4 w-4"/>Products ({form.lines.length}/{maxLines})</h4><div className="flex gap-2"><Badge variant="outline">{linesPerPage} lines/page</Badge><Button variant="outline" size="sm" onClick={addLine} disabled={creatingPurchase || form.lines.length>=maxLines}>Add Line</Button></div></div>
               {!isOnline && <p className="text-xs text-amber-600">Offline — using cached products/suppliers. PO will queue.</p>}
-              {form.lines.map((l,i)=>(
+              {form.lines.length>linesPerPage && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground border rounded p-2"><span>Showing lines {visibleLineStart+1}-{Math.min(visibleLineStart+linesPerPage, form.lines.length)} of {form.lines.length}</span><div className="flex gap-2"><Button type="button" variant="outline" size="sm" disabled={linePage<=1} onClick={()=>setLinePage(p=>Math.max(1,p-1))}>Prev</Button><span className="self-center">Page {linePage}/{totalLinePages}</span><Button type="button" variant="outline" size="sm" disabled={linePage>=totalLinePages} onClick={()=>setLinePage(p=>Math.min(totalLinePages,p+1))}>Next</Button></div></div>}
+              {visibleLines.map((l,idx)=>{
+                const i = visibleLineStart + idx;
+                return (
                 <div key={i} className="space-y-3 border rounded p-3">
                   <div>
                     <Label className="text-sm">Product *</Label>
@@ -519,19 +584,19 @@ export default function PurchasesPage(){
                     <div><Label className="text-sm">Tax (UGX)</Label><Input type="number" min={0} value={l.tax} onChange={e=>updateLine(i,{tax: Number(e.target.value)})} className="h-10 text-base"/></div>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">Subtotal: UGX {(l.quantity_ordered * l.unit_cost - l.discount + l.tax).toLocaleString()} • Server recalculates on receive — historical cost preserved</span>
-                    <Button variant="ghost" size="sm" onClick={()=>removeLine(i)} className="text-destructive shrink-0"><Trash2 className="h-4 w-4 mr-1"/>Remove</Button>
+                    <span className="text-xs text-muted-foreground">Line {i+1} — Subtotal: UGX {(l.quantity_ordered * l.unit_cost - l.discount + l.tax).toLocaleString()} — Server recalculates totals.</span>
+                    <Button variant="ghost" size="sm" onClick={()=>removeLine(i)} className="text-destructive shrink-0" disabled={creatingPurchase}><Trash2 className="h-4 w-4 mr-1"/>Remove</Button>
                   </div>
                 </div>
-              ))}
+              )})}
             </div>
             <div className="border rounded p-3 space-y-1 bg-muted/20">
-              <div className="flex justify-between text-sm"><span>Subtotal</span><span>UGX {form.lines.reduce((s,l)=>s+l.quantity_ordered*l.unit_cost,0).toLocaleString()}</span></div>
-              <div className="flex justify-between text-sm"><span>Discount</span><span>-UGX {form.lines.reduce((s,l)=>s+l.discount,0).toLocaleString()}</span></div>
-              <div className="flex justify-between text-sm"><span>Tax</span><span>+UGX {form.lines.reduce((s,l)=>s+l.tax,0).toLocaleString()}</span></div>
-              <div className="flex justify-between font-bold border-t pt-1"><span>Total</span><span>UGX {form.lines.reduce((s,l)=> s + l.quantity_ordered*l.unit_cost - l.discount + l.tax, 0).toLocaleString()}</span></div>
+              <div className="flex justify-between text-sm"><span>Subtotal</span><span>UGX {formTotals.subtotal.toLocaleString()}</span></div>
+              <div className="flex justify-between text-sm"><span>Discount</span><span>-UGX {formTotals.discount.toLocaleString()}</span></div>
+              <div className="flex justify-between text-sm"><span>Tax</span><span>+UGX {formTotals.tax.toLocaleString()}</span></div>
+              <div className="flex justify-between font-bold border-t pt-1"><span>Total ({form.lines.length} lines)</span><span>UGX {formTotals.total.toLocaleString()}</span></div>
             </div>
-            <Button onClick={submitCreate} className="w-full">Create DRAFT Order {isOnline?"(online)":"(offline queue)"}</Button>
+            <Button onClick={submitCreate} className="w-full" disabled={creatingPurchase}>{creatingPurchase ? "Saving Draft..." : `Create DRAFT Order ${isOnline?"(online)":"(offline queue)"}`}</Button>
             <p className="text-xs text-muted-foreground text-center">DRAFT → ORDERED → Partially Received → Received. Only Receive creates Batches + Stock Movements + Inventory.</p>
           </div>
         </DialogContent>

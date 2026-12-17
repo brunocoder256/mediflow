@@ -21,6 +21,15 @@ const SUPPORT_LINKS = [
   { label: "Contact Support", href: "/contact" },
 ];
 
+const DOCUMENTATION_LINKS = [
+  { label: "Documentation home", href: "/docs" },
+  { label: "Getting Started", href: "/docs/getting-started" },
+  { label: "Products & Inventory", href: "/docs/products-inventory" },
+  { label: "Point of Sale", href: "/docs/point-of-sale" },
+  { label: "Troubleshooting & FAQs", href: "/docs/help-support" },
+  { label: "About MediFlow IQ", href: "/docs/about-mediflow-iq" },
+];
+
 const LEGAL_LINKS = [
   { label: "Privacy Policy", href: "/privacy" },
   { label: "Terms of Service", href: "/terms" },
@@ -50,7 +59,7 @@ export function SiteFooter() {
   return (
     <footer className="border-t border-border bg-slate-50 dark:bg-slate-950/60">
       <Container className="py-12">
-        <div className="grid grid-cols-2 gap-8 md:grid-cols-5">
+        <div className="grid grid-cols-2 gap-8 md:grid-cols-3 lg:grid-cols-6">
           <div className="col-span-2">
             <MediFlowLogo size={40} />
             <p className="mt-4 max-w-xs text-sm text-slate-600 dark:text-slate-400">
@@ -63,6 +72,7 @@ export function SiteFooter() {
           <FooterColumn title="Product" links={PRODUCT_LINKS} />
           <FooterColumn title="Company" links={COMPANY_LINKS} />
           <FooterColumn title="Support" links={SUPPORT_LINKS} />
+          <FooterColumn title="Documentation" links={DOCUMENTATION_LINKS} />
           <FooterColumn title="Legal" links={LEGAL_LINKS} />
         </div>
         <div className="mt-10 flex flex-col items-center justify-between gap-4 border-t border-border pt-6 sm:flex-row">

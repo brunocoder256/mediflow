@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import Image from "next/image";
+import Link from "next/link";
 import { Hero } from "@/components/site/hero";
 import { Container } from "@/components/site/container";
 import { SectionHeading } from "@/components/site/section-heading";
@@ -181,7 +183,7 @@ const FEATURES = [
       "Batch-aware, FEFO-aware stock selection",
     ],
     ctaLabel: "Explore Sales",
-    ctaHref: "/features#sales",
+    ctaHref: "/docs/point-of-sale",
   },
   {
     icon: Boxes,
@@ -194,7 +196,7 @@ const FEATURES = [
       "Inventory valuation",
     ],
     ctaLabel: "Explore Inventory",
-    ctaHref: "/features#inventory",
+    ctaHref: "/docs/products-inventory",
   },
   {
     icon: Truck,
@@ -450,6 +452,48 @@ export default function HomePage() {
             {WHO_ITEMS.map((item, i) => (
               <FeatureCard key={item.title} icon={item.icon} title={item.title} description={item.description} delay={i * 60} />
             ))}
+          </div>
+        </Container>
+      </section>
+
+      <section className="border-y border-slate-200 bg-slate-50/70 py-16 dark:border-slate-800 dark:bg-slate-900/40 lg:py-20" id="founder">
+        <Container>
+          <div className="mx-auto grid max-w-5xl items-center gap-8 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-900 sm:p-8 md:grid-cols-[240px_1fr] lg:gap-12 lg:p-10">
+            <div className="relative mx-auto aspect-[4/5] w-full max-w-[240px] overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
+              <Image
+                src="/bruno-ewo.png"
+                alt="Ewo Bruno, Founder and Software Engineer of MediFlow IQ"
+                fill
+                sizes="(max-width: 767px) 240px, 240px"
+                className="object-cover"
+              />
+            </div>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-teal-700 dark:text-teal-400">
+                Founder &amp; Software Engineer
+              </p>
+              <h2 className="mt-2 text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                Ewo Bruno
+              </h2>
+              <p className="mt-4 text-base leading-relaxed text-slate-600 dark:text-slate-400">
+                Ewo Bruno created and develops MediFlow IQ, shaping the product and building the software used to help
+                pharmacies and drug shops manage daily operations with clearer records and more reliable workflows.
+              </p>
+              <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+                <Link
+                  href="/docs/about-mediflow-iq/meet-the-founder-ewo-bruno"
+                  className="inline-flex items-center justify-center rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-teal-800"
+                >
+                  Read founder profile
+                </Link>
+                <Link
+                  href="/docs/about-mediflow-iq"
+                  className="inline-flex items-center justify-center rounded-lg border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  About MediFlow IQ docs
+                </Link>
+              </div>
+            </div>
           </div>
         </Container>
       </section>

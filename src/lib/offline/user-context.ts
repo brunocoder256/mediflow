@@ -1,24 +1,22 @@
 "use client";
 
-// Offline user-context cache.
-//
-// The signed-in user's identity (profile, organization, branches) is cached in
-// localStorage so that the POS's cashier name (and the dashboard shell) can be
-// rendered even while offline. This is a best-effort cache: when online the live
-// values are used and the cache is refreshed.
+import {
+  getActiveIdentity,
+  getIdentityScope,
+  isIdentityCurrent,
+  getSessionGeneration,
+  type SessionIdentity,
+} from "./identity";
 
-const KEY = "mediflow_user_context";
-// Cached user context must survive long offline sessions (a full day or more in
-// low-connectivity areas). It is only removed on explicit logout (which now
-// preserves it for offline passcode re-entry) or when overwritten — so no TTL.
-const TTL_MS = Number.POSITIVE_INFINITY;
+const KEY_PREFIX = "mediflow_user_context_v2:";
 
 interface UserContext {
   full_name: string;
   email?: string | null;
   organization_id?: string | null;
-  /** Profile id of the signed-in user (for attributing offline writes). */
   user_id?: string | null;
+  auth_user_id?: string | null;
+  identity_scope?: string;
   branch?: string | null;
   branches?: Array<{ id: string; name: string; code: string }>;
   organization?: Record<string, unknown> | null;
@@ -26,53 +24,69 @@ interface UserContext {
   cached_at: string;
 }
 
-function isFresh(ctx: UserContext | null): boolean {
-  if (!ctx) return false;
-  try {
-    const cached = new Date(ctx.cached_at).getTime();
-    return Date.now() - cached < TTL_MS;
-  } catch {
-    return false;
-  }
+function contextKey(identity: SessionIdentity | null): string | null {
+  return identity ? `${KEY_PREFIX}${identity.user_id}:${identity.organization_id}` : null;
 }
 
-export function readUserContext(): UserContext | null {
+export function readUserContext(identity: SessionIdentity | null = getActiveIdentity()): UserContext | null {
   if (typeof window === "undefined") return null;
+  const key = contextKey(identity);
+  if (!key || !identity) return null;
   try {
-    const raw = window.localStorage.getItem(KEY);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return null;
-    return JSON.parse(raw) as UserContext;
+    const context = JSON.parse(raw) as UserContext;
+    if (
+      context.user_id !== identity.user_id ||
+      context.organization_id !== identity.organization_id ||
+      context.auth_user_id !== identity.auth_user_id ||
+      context.identity_scope !== getIdentityScope(identity)
+    ) return null;
+    return context;
   } catch {
     return null;
   }
 }
 
-export function writeUserContext(patch: Partial<UserContext>): void {
-  if (typeof window === "undefined") return;
+export function writeUserContext(
+  patch: Partial<UserContext>,
+  identity: SessionIdentity | null = getActiveIdentity(),
+  expectedGeneration: number = getSessionGeneration(),
+): void {
+  if (typeof window === "undefined" || !identity) return;
+  const scope = getIdentityScope(identity);
+  if (!isIdentityCurrent(scope, expectedGeneration)) return;
+  const key = contextKey(identity);
+  if (!key) return;
   try {
-    const existing = readUserContext() ?? ({} as UserContext);
+    const existing = readUserContext(identity) ?? ({} as UserContext);
     const next: UserContext = {
       ...existing,
       ...patch,
+      user_id: identity.user_id,
+      auth_user_id: identity.auth_user_id,
+      organization_id: identity.organization_id,
+      identity_scope: scope ?? undefined,
       cached_at: new Date().toISOString(),
     };
-    window.localStorage.setItem(KEY, JSON.stringify(next));
+    if (!isIdentityCurrent(scope, expectedGeneration)) return;
+    window.localStorage.setItem(key, JSON.stringify(next));
   } catch {
-    // ignore
+    // Local context is an optional offline convenience; private data remains scoped in IndexedDB.
   }
 }
 
-export function clearUserContext(): void {
+export function clearUserContext(identity: SessionIdentity | null = getActiveIdentity()): void {
   if (typeof window === "undefined") return;
+  const key = contextKey(identity);
+  if (!key) return;
   try {
-    window.localStorage.removeItem(KEY);
+    window.localStorage.removeItem(key);
   } catch {
-    // ignore
+    // Preserve the context if browser storage is unavailable.
   }
 }
 
-// Returns cached user context as a fallback cashier name (best-effort, may be "").
 export function getCachedCashierName(): string {
-  const ctx = readUserContext();
-  return ctx?.full_name ?? "";
+  return readUserContext()?.full_name ?? "";
 }

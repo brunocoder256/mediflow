@@ -86,10 +86,9 @@ export default function ResetPasswordPage() {
       <>
         <Card>
           <CardHeader className="text-center">
-            <CardTitle className="text-2xl">Invalid or expired link</CardTitle>
+            <CardTitle className="text-2xl">This link has already been used</CardTitle>
             <CardDescription>
-              This password reset link is invalid or has expired. Please request
-              a new one.
+              Password reset links work once for security. Request a new link to continue.
             </CardDescription>
           </CardHeader>
           <CardContent className="text-center">

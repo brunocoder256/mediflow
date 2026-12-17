@@ -811,7 +811,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     module: "dashboard",
     moduleLabel: "Notifications",
     title: "Using notifications",
-    intro: "The bell at the top tells you what needs attention.",
+    intro: "The bell at the top shows updates and items ready for review.",
     questions: [
       "What do the notifications mean?",
       "How do I clear notifications?",

@@ -1,7 +1,24 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import { sanitizeError } from '@/lib/security';
 import { getPurchases, getPurchaseById, createPurchase, receivePurchase, updatePurchaseStatus, cancelPurchase, getPurchaseKPIs, getSupplierPurchaseHistory } from '@/lib/services/purchases';
 import { createPurchaseSchema, receivePurchaseSchema, purchaseStatusSchema } from '@/lib/validations/purchases';
+import { getSB } from '@/lib/services/supabase';
+import { syncInventoryNotifications } from '@/lib/services/notifications';
+import { dispatchPendingPushNotifications } from '@/lib/push';
+
+function broadcastInventoryAlerts(): void {
+  after(async () => {
+    try {
+      const sb: any = await getSB();
+      const { data: { user } } = await sb.auth.getUser();
+      if (!user) return;
+      const { data: prof } = await sb.from('profiles').select('organization_id').eq('auth_user_id', user.id).maybeSingle();
+      if (!prof?.organization_id) return;
+      await syncInventoryNotifications(prof.organization_id, null);
+      await dispatchPendingPushNotifications();
+    } catch { /* notification failure must not fail the purchase action */ }
+  });
+}
 
 export async function GET(request: Request) {
     try {
@@ -32,37 +49,84 @@ export async function GET(request: Request) {
 }
 export async function POST(request: Request){
   try{
-    const body = await request.json();
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: 'Validation error — request body must be valid JSON' }, { status:400 });
+    }
     if(body.action === 'receive'){
       const parsed = receivePurchaseSchema.parse({ purchase_order_id: body.purchase_order_id, received_items: body.received_items });
       const data = await receivePurchase(parsed as any);
+      broadcastInventoryAlerts();
       return NextResponse.json(data, {status:201});
     }
     if(body.action === 'status'){
       const parsed = purchaseStatusSchema.parse({ purchase_order_id: body.purchase_order_id, status: body.status });
       const data = await updatePurchaseStatus(parsed.purchase_order_id, parsed.status);
+      broadcastInventoryAlerts();
       return NextResponse.json(data);
     }
     if(body.action === 'cancel'){
       const data = await cancelPurchase(body.purchase_order_id);
+      broadcastInventoryAlerts();
       return NextResponse.json(data);
     }
     const parsed = createPurchaseSchema.parse(body);
     const normalized = { ...parsed, items: parsed.items.map(i=>({ ...i, discount: i.discount ?? 0, tax: i.tax ?? 0 })) };
     const data = await createPurchase(normalized as any);
-    return NextResponse.json(data, {status:201});
-  }catch(e:any){ return NextResponse.json({ error: sanitizeError(e?.message ?? ''), issues: e.issues },{status:400}); }
+    broadcastInventoryAlerts();
+    return NextResponse.json(data, {status:(data as any)?.duplicate ? 200 : 201});
+  }catch(e:any){
+    if(e?.name === 'ZodError' || Array.isArray(e?.issues)){
+      const first = e.issues[0];
+      const field = Array.isArray(first?.path) && first.path.length ? `${first.path.join('.')}: ` : '';
+      return NextResponse.json({
+        error: `Validation error — ${field}${first?.message ?? 'invalid input'}`,
+        issues: e.issues,
+      }, { status:400 });
+    }
+    const rawMessage = e?.message ?? '';
+    console.error('[api/purchases] POST error:', rawMessage);
+
+    if (
+      rawMessage.includes('purchase_orders_purchase_number_key')
+      || rawMessage.includes('purchase number collision')
+      || rawMessage.includes('Purchase number collision')
+    ) {
+      return NextResponse.json({
+        error: 'Purchase number conflict. Please retry the draft.',
+      }, { status:409 });
+    }
+
+    if (rawMessage === 'Unauthenticated' || rawMessage === 'Missing organization') {
+      return NextResponse.json({ error: rawMessage }, { status:401 });
+    }
+    if (
+      rawMessage === 'Invalid supplier'
+      || rawMessage === 'Invalid branch'
+      || rawMessage === 'Supplier is inactive'
+      || rawMessage === 'Branch is inactive'
+      || rawMessage.startsWith('Invalid product ')
+      || rawMessage.startsWith('Product is inactive ')
+    ) {
+      return NextResponse.json({ error: rawMessage }, { status:400 });
+    }
+    return NextResponse.json({ error: sanitizeError(rawMessage) }, { status:500 });
+  }
 }
 export async function PATCH(request: Request){
   try{
     const body = await request.json();
     if(body.action === 'cancel' || body.status === 'CANCELLED'){
       const data = await cancelPurchase(body.purchase_order_id ?? body.id);
+      broadcastInventoryAlerts();
       return NextResponse.json(data);
     }
     if(body.purchase_order_id && body.status){
       const parsed = purchaseStatusSchema.parse({ purchase_order_id: body.purchase_order_id, status: body.status });
       const data = await updatePurchaseStatus(parsed.purchase_order_id, parsed.status);
+      broadcastInventoryAlerts();
       return NextResponse.json(data);
     }
     return NextResponse.json({error:'Invalid PATCH payload'},{status:400});

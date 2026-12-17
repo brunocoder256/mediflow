@@ -15,11 +15,12 @@ import { StatCard } from "@/components/ui/stat-card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOnlineStatus } from "@/hooks/use-online-status";
-import { queueSupplierCreate, queueSupplierUpdate, queueSupplierPayment, queueSupplierDelete, getSupplierPendingCount } from "@/lib/offline/sync";
+import { queueSupplierCreate, queueSupplierUpdate, queueSupplierPayment, queueSupplierDelete, getSupplierPendingCount, listCurrentSyncQueue } from "@/lib/offline/sync";
 import { usePendingSuppliers } from "@/lib/offline/pending-overlay";
 import { cachedFetch, invalidateCache } from "@/lib/offline/cached-fetch";
 import { Search, Plus, Eye, Edit, Building2, Phone, Mail, MapPin, CreditCard, Package, Truck, Undo2, FileText, History, TrendingUp, Layers, DollarSign, Clock, AlertTriangle, CheckCircle, XCircle, Wifi, WifiOff, RefreshCw, Download, Trash2, ShieldCheck, Users, FileArchive, MessageSquare, ScanLine, Upload, FileSpreadsheet, Printer, Bell } from "lucide-react";
 import { db } from "@/lib/offline/db";
+import { getActiveIdentity } from "@/lib/offline/identity";
 
 type Supplier = any;
 
@@ -109,14 +110,7 @@ const [sRes, bRes, pRes]=await Promise.all([
       cachedFetch<any>("/api/settings").catch(()=>({branches:[]})),
       cachedFetch<any>("/api/products?perPage=200").catch(()=>({data:[]})),
     ]);
-    let list = sRes ? (sRes.data ?? (Array.isArray(sRes)? sRes : [])) : [];
-    if(!sRes){
-      // Offline with no cached list snapshot: fall back to the supplier master
-      // stored in IndexedDB (with last-known balance in payload).
-      const cached = await db.cachedSuppliers.toArray().catch(()=>[]);
-      list = cached.filter((c:any)=>c.sync_status!=="pending").map((c:any)=>({ ...(c.payload ?? {}), id:c.id, name:c.name, supplier_code:c.supplier_code ?? c.payload?.supplier_code ?? null, supplier_type:c.supplier_type ?? c.payload?.supplier_type ?? null, status:c.status ?? c.payload?.status ?? (c.is_active?"Active":"Inactive"), phone:c.phone ?? c.payload?.phone ?? null, email:c.email ?? c.payload?.email ?? null, is_active:c.is_active ?? true, balance:Number(c.payload?.balance ?? 0), open_pos:Number(c.payload?.open_pos ?? 0), products_count:Number(c.payload?.products_count ?? 0), last_purchase_at:c.payload?.last_purchase_at ?? null, pendingSync: undefined }));
-      if(debouncedQ){ const q=debouncedQ.toLowerCase(); list=list.filter((s:any)=>(s.name??"").toLowerCase().includes(q)||(s.phone??"").toLowerCase().includes(q)||(s.email??"").toLowerCase().includes(q)); }
-    }
+    const list = sRes ? (sRes.data ?? (Array.isArray(sRes)? sRes : [])) : [];
     let filtered=list;
     // Balance/open-PO filtering is done server-side (params above) so totals and
     // pagination stay correct. Only the offline cache snapshot needs local filtering.
@@ -214,12 +208,11 @@ const [sRes, bRes, pRes]=await Promise.all([
       // Offline: reconstruct a minimal detail from the cached supplier row
       // (balance snapshot) + queued (unsynced) supplier payments.
       try{
-        const cachedRow:any = await db.cachedSuppliers.where("id").equals(s.id).first();
-        const queued:any[] = await db.syncQueue.where("table_name").equals("supplier_payments").toArray().catch(()=>[]);
-        const pendingPays = (queued??[]).filter((q:any)=>q.status==="pending").map((q:any)=>(q.payload as any) ?? {});
+        const queued=await listCurrentSyncQueue();
+        const pendingPays = queued.filter((q)=>q.table_name==="supplier_payments" && q.status==="pending").map((q:any)=>(q.payload as any) ?? {});
         const paidOffline = pendingPays.reduce((a:any,p:any)=>a+Number(p.amount??0),0);
-        const supplier = cachedRow?.payload ?? { ...s };
-        const bal = Math.max(0, Number(cachedRow?.payload?.balance ?? s.balance ?? 0) - paidOffline);
+          const supplier = { ...s };
+          const bal = Math.max(0, Number(s.balance ?? 0) - paidOffline);
         setDetailData({
           supplier,
           offline: true,
@@ -311,11 +304,10 @@ const [sRes, bRes, pRes]=await Promise.all([
     // Offline fallback: opening = last-known balance; queued payments as credits.
     if(!isOnline){
       try{
-        const cachedRow:any = await db.cachedSuppliers.where("id").equals(showDetail.id).first();
-        const queued:any[] = await db.syncQueue.where("table_name").equals("supplier_payments").toArray().catch(()=>[]);
-        const pays = (queued??[]).filter((q:any)=>q.status==="pending").map((q:any)=>(q.payload as any) ?? {});
+        const queued=await listCurrentSyncQueue();
+        const pays = queued.filter((q)=>q.table_name==="supplier_payments" && q.status==="pending").map((q:any)=>(q.payload as any) ?? {});
         const queuedTotal = pays.reduce((a:any,p:any)=>a+Number(p.amount??0),0);
-        const base = Number(cachedRow?.payload?.balance ?? showDetail?.balance ?? 0);
+        const base = Number(showDetail?.balance ?? 0);
         const entries = pays.map((p:any)=>({ date: p.payment_date ?? new Date().toISOString().slice(0,10), ref: p.reference ?? "PENDING…", desc: `Payment ${p.payment_method} (queued)`, debit: 0, credit: Number(p.amount??0), balance: 0 }));
         setStatement({ entries, opening: Math.round(base*100)/100, closing: Math.round((base - queuedTotal)*100)/100 });
       }catch{ setStatement(null); }
@@ -325,8 +317,11 @@ const [sRes, bRes, pRes]=await Promise.all([
   const createPOFromSupplier=()=>{
     if(!showDetail) return;
     // Pass the supplier through both a query param (survives reload) and
-    // localStorage (legacy key kept for backward compat). Purchases reads both.
-    try{ localStorage.setItem("mediflow_preselect_supplier", showDetail.id); }catch{}
+    // a per-account local key; old unscoped selections are ignored.
+    const identity=getActiveIdentity();
+    try{
+      if(identity) localStorage.setItem(`mediflow_preselect_supplier:${identity.user_id}:${identity.organization_id}`, showDetail.id);
+    }catch{}
     window.location.href=`/purchases?supplier_id=${encodeURIComponent(showDetail.id)}`;
   };
   const createReturnFromSupplier=()=>{

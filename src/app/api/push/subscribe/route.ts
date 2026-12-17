@@ -2,6 +2,14 @@ import { NextResponse } from "next/server";
 import { getSB } from "@/lib/services/supabase";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 
+const PREFERENCE_KEYS = [
+  "notify_sales",
+  "notify_low_stock",
+  "notify_expiry",
+  "notify_purchases",
+  "notify_other",
+] as const;
+
 async function getAuthProfile() {
   const sb = await getSB();
   const { data: { user } } = await sb.auth.getUser();
@@ -28,6 +36,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid push subscription" }, { status: 400 });
     }
 
+    const preferences: Record<string, boolean> = {};
+    for (const key of PREFERENCE_KEYS) {
+      if (typeof body[key] === "boolean") preferences[key] = body[key];
+    }
+
     const admin = createAdminSupabaseClient();
     const { error } = await admin.from("push_subscriptions").upsert(
       {
@@ -37,6 +50,7 @@ export async function POST(req: Request) {
         p256dh,
         auth_secret: authSecret,
         device_label: deviceLabel,
+        ...preferences,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "endpoint" },

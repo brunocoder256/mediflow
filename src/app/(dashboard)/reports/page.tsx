@@ -13,6 +13,7 @@ import { BarChart3, TrendingUp, Package, Users, Download, FileText, DollarSign, 
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { cachedFetch } from "@/lib/offline/cached-fetch";
+import { getIdentityScope } from "@/lib/offline/identity";
 
 function formatUGX(n: number) { return `UGX ${Number(n ?? 0).toLocaleString('en-UG')}`; }
 function formatNum(n: number) { return Number(n ?? 0).toLocaleString('en-UG'); }
@@ -53,6 +54,7 @@ export default function ReportsPage() {
   const [selectedLow, setSelectedLow] = React.useState<Set<string>>(new Set());
   const { isOnline } = useOnlineStatus();
   const [viewingCached, setViewingCached] = React.useState(false);
+  const identityScope = getIdentityScope();
 
   React.useEffect(() => { setMounted(true); }, []);
 
@@ -72,10 +74,12 @@ export default function ReportsPage() {
     safeFetchJson("/api/customers").then(j => { if (!j) return; const list = j.data ?? j; if (Array.isArray(list)) setCustomers(safeSlice(list, 0, 50)); });
     safeFetchJson("/api/products?perPage=100").then(j => { if (!j) return; const list = j.data ?? j; if (Array.isArray(list)) setProducts(safeSlice(list, 0, 100)); });
     try {
-      const t = localStorage.getItem("mediflow_last_sync");
+      const t = identityScope
+        ? localStorage.getItem(`mediflow_last_sync:${encodeURIComponent(identityScope)}`)
+        : null;
       if (t) setSyncTime(t);
     } catch { /* ignore */ }
-  }, []);
+  }, [identityScope]);
 
   const setPreset = (p: string) => {
     const now = new Date(); const iso = (d: Date) => d.toISOString().slice(0, 10);

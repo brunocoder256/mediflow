@@ -6,12 +6,12 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Search, ShoppingCart, Plus, Minus, Trash2, Banknote, CreditCard, Smartphone, Pause, Receipt as ReceiptIcon, WifiOff, Wifi, MapPin, RefreshCw, AlertTriangle, Clock, User, X, Eye, RotateCcw } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Search, ShoppingCart, Plus, Minus, Trash2, Banknote, CreditCard, Smartphone, Pause, Receipt as ReceiptIcon, WifiOff, Wifi, MapPin, RefreshCw, AlertTriangle, Clock, User, X, Eye, RotateCcw, CheckCircle2 } from "lucide-react";
 import { Receipt, printReceipt } from "@/components/receipt";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { db } from "@/lib/offline/db";
-import { processSyncQueue, setupAutoSync, queuePosSale } from "@/lib/offline/sync";
+import { processSyncQueue, setupAutoSync, queuePosSale, listCurrentSyncQueue } from "@/lib/offline/sync";
 import { cachedFetch } from "@/lib/offline/cached-fetch";
 import { applyOfflineSaleStockAdjustment, fefoDecrement, type OfflineSaleLine } from "@/lib/offline/offline-stock";
 import { readUserContext, writeUserContext, getCachedCashierName } from "@/lib/offline/user-context";
@@ -40,6 +40,11 @@ type Product = {
   near_expiry_days?: number | null;
 };
 
+async function countOwnedQueueStatus(status: "pending" | "failed"): Promise<number> {
+  const queue = await listCurrentSyncQueue();
+  return queue.filter((entry) => entry.status === status).length;
+}
+
 type CartItem = {
   product_id: string;
   name: string;
@@ -54,6 +59,14 @@ type CartItem = {
 type CustomerOpt = { id:string; name:string; phone?:string|null; email?:string|null };
 
 function formatUGX(n:number){ return `UGX ${n.toLocaleString('en-UG')}`; }
+const SALE_CONFETTI = Array.from({length: 28}, (_,i)=>({
+  left: `${(i*37)%100}%`,
+  delay: `${(i%7)*0.09}s`,
+  duration: `${1.8+(i%5)*0.18}s`,
+  color: ["#14b8a6", "#22c55e", "#f59e0b", "#6366f1", "#ec4899", "#0ea5e9"][i%6],
+  width: 6+(i%3)*2,
+  height: 10+(i%4)*3,
+}));
 function daysUntil(dateStr:string){ const diff = new Date(dateStr).getTime() - Date.now(); return Math.ceil(diff/86400000); }
 function expiryLabel(expiry:string, warningDays:number){
   const d=daysUntil(expiry);
@@ -148,6 +161,7 @@ export default function PosPage(){
   const [branches,setBranches]=React.useState<any[]>([]);
   const [branchId,setBranchId]=React.useState("");
   const [receiptData, setReceiptData]=React.useState<any>(null);
+  const [showSaleSuccess,setShowSaleSuccess]=React.useState(false);
   const [busy,setBusy]=React.useState(false);
   const [held,setHeld]=React.useState<any[]>([]);
   const [pendingCount,setPendingCount]=React.useState(0);
@@ -351,12 +365,13 @@ export default function PosPage(){
   const [failedCount,setFailedCount]=React.useState(0);
   React.useEffect(()=>{
     const update=async()=>{
-      const c=await db.syncQueue.where("status").equals("pending").count();
+      const queue=await listCurrentSyncQueue();
+      const c=queue.filter((entry)=>entry.status==="pending").length;
       setPendingCount(c);
-      const f=await db.syncQueue.where("status").equals("failed").count();
+      const f=queue.filter((entry)=>entry.status==="failed").length;
       setFailedCount(f);
       if(f>0){
-        const failed=await db.syncQueue.where("status").equals("failed").toArray();
+        const failed=queue.filter((entry)=>entry.status==="failed");
         // show most recent failure
         failed.sort((a:any,b:any)=> new Date(b.created_at).getTime()-new Date(a.created_at).getTime());
         setSyncError(failed[0]?.error ?? "Sync failed");
@@ -460,13 +475,14 @@ export default function PosPage(){
     }
     return next;
   });
-  const updateQtyDirect=(id:string, val:string)=>{
+  const setQtyFromInput=(id:string, val:string)=>{
+    if(val.trim()==='') return;
     const n=Number(val);
-    if(!Number.isFinite(n) || n<0) return;
+    if(!Number.isFinite(n)) return;
+    if(n<=0){ setCart(c=>c.filter(x=>x.product_id!==id)); return; }
     const p=products.find(pp=>pp.id===id);
-    if(p && n>p.stock){ alert('Insufficient stock'); return; }
-    if(n===0) setCart(c=>c.filter(x=>x.product_id!==id));
-    else setCart(c=>c.map(x=> x.product_id===id ? {...x, quantity:Math.floor(n)}:x));
+    if(p && n>p.stock){ alert('Insufficient stock (available '+p.stock+')'); return; }
+    setCart(c=>c.map(x=> x.product_id===id ? {...x, quantity:Math.floor(n)}:x));
   };
   const updateLineDiscount=(id:string, val:string, type:'fixed'|'percent'=(cart.find(c=>c.product_id===id)?.discount_type ?? 'fixed'))=>{
     const n=Number(val);
@@ -563,7 +579,7 @@ export default function PosPage(){
 
   const syncNow=async()=>{
     setSyncing(true);
-    try{ await processSyncQueue(); const c=await db.syncQueue.where("status").equals("pending").count(); setPendingCount(c); } finally{ setSyncing(false); }
+    try{ await processSyncQueue(); setPendingCount(await countOwnedQueueStatus("pending")); } finally{ setSyncing(false); }
   };
 
   const openPay=()=>{
@@ -613,7 +629,7 @@ export default function PosPage(){
         // POS grid, Inventory and Products pages all show the reduced stock.
         await applyOfflineSaleStockAdjustment(payload.items, branchId);
         setProducts(prev => applyOfflineProductDecrement(prev, payload.items, expiryWarningDays));
-        setPendingCount(await db.syncQueue.where("status").equals("pending").count());
+        setPendingCount(await countOwnedQueueStatus("pending"));
         const now=new Date().toISOString();
         const localSale:any = {
           id: `pending-${op}`,
@@ -633,6 +649,7 @@ export default function PosPage(){
         });
         const paySummary = (splitMode && splitPayments.length) ? splitPayments.map(p=>`${p.method}:${formatUGX(Number(p.amount))}${p.reference?`(${p.reference})`:''}`).join(' + ') : paymentMethod;
         setReceiptData({ sale: localSale, items: localItems, total: totalAfterSaleDisc, subtotal, discount: saleDiscount, branchId, paymentMethod: paySummary, change, customer: selectedCustomer?.name, offlinePending: true });
+        setShowSaleSuccess(false);
         setCart([]); setSaleDiscount(0); setShowPay(false); setShowMobilePay(false); setAmountReceived(""); setPaymentRef(""); setSplitPayments([]); setSplitMode(false);
       }catch(e:any){ alert('Queue failed: '+e.message); }
       setBusy(false);
@@ -653,10 +670,11 @@ export default function PosPage(){
       const saleItems = j.items ?? cart.map(c=>({ ...c, batch_id: null }));
       const paySummary = splitMode && splitPayments.length ? splitPayments.map(p=>`${p.method}:${formatUGX(Number(p.amount))}${p.reference?`(${p.reference})`:''}`).join(' + ') : paymentMethod;
       setReceiptData({ sale: j.sale, items: saleItems, total: j.saleTotal ?? totalAfterSaleDisc, subtotal: j.saleSubtotal ?? subtotal, discount: saleDiscount, branchId, paymentMethod: paySummary, change, customer: selectedCustomer?.name });
+      setShowSaleSuccess(true);
       setCart([]); setSaleDiscount(0); setShowPay(false); setShowMobilePay(false); setAmountReceived(""); setPaymentRef(""); setSplitPayments([]); setSplitMode(false);
       // refresh products (stock)
       fetchProducts(branchId);
-      const c=await db.syncQueue.where("status").equals("pending").count(); setPendingCount(c);
+      setPendingCount(await countOwnedQueueStatus("pending"));
     }catch(e:any){
       // Network failure mid-transaction (e.g. went offline after mount): queue the
       // sale as pending so nothing is lost. Server re-validates via operation_id.
@@ -666,7 +684,7 @@ export default function PosPage(){
           await queuePosSale(payload as any, op);
           await applyOfflineSaleStockAdjustment(payload.items, branchId);
           setProducts(prev => applyOfflineProductDecrement(prev, payload.items, expiryWarningDays));
-          setPendingCount(await db.syncQueue.where("status").equals("pending").count());
+          setPendingCount(await countOwnedQueueStatus("pending"));
           const now=new Date().toISOString();
           const localSale:any = {
             id: `pending-${op}`,
@@ -686,6 +704,7 @@ export default function PosPage(){
           });
           const paySummary = (splitMode && splitPayments.length) ? splitPayments.map(p=>`${p.method}:${formatUGX(Number(p.amount))}${p.reference?`(${p.reference})`:''}`).join(' + ') : paymentMethod;
           setReceiptData({ sale: localSale, items: localItems, total: totalAfterSaleDisc, subtotal, discount: saleDiscount, branchId, paymentMethod: paySummary, change, customer: selectedCustomer?.name, offlinePending: true });
+          setShowSaleSuccess(false);
           setCart([]); setSaleDiscount(0); setShowPay(false); setShowMobilePay(false); setAmountReceived(""); setPaymentRef(""); setSplitPayments([]); setSplitMode(false);
         }catch(e2:any){ alert('Queue failed: '+e2.message); }
       } else {
@@ -747,6 +766,7 @@ export default function PosPage(){
         customer: selectedCustomer?.name,
         awaitingPayment: true,
       });
+      setShowSaleSuccess(false);
       setCart([]); setSaleDiscount(0); setSplitPayments([]); setSplitMode(false);
       setShowPay(false); setShowMobilePay(false); setAmountReceived(""); setPaymentRef("");
       await fetchProducts(branchId);
@@ -779,6 +799,31 @@ export default function PosPage(){
     const pendingReceipt = !!receiptData.offlinePending;
     const awaiting = !!receiptData.awaitingPayment;
     return (
+      <>
+      <Dialog open={showSaleSuccess && !pendingReceipt && !awaiting} onOpenChange={setShowSaleSuccess}>
+        <DialogContent className="relative max-w-md overflow-hidden border-emerald-200 text-center">
+          <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+            {SALE_CONFETTI.map((c,i)=>(
+              <span key={i} className="sale-confetti absolute -top-6 block rounded-sm" style={{ left:c.left, width:c.width, height:c.height, backgroundColor:c.color, animationDelay:c.delay, animationDuration:c.duration } as React.CSSProperties}/>
+            ))}
+          </div>
+          <div className="sale-success-pop relative z-10">
+            <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 ring-8 ring-emerald-50 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/10"><CheckCircle2 className="h-9 w-9"/></div>
+            <DialogHeader>
+              <DialogTitle className="text-center text-2xl text-emerald-700 dark:text-emerald-300">Congratulations!</DialogTitle>
+              <DialogDescription className="text-center">Sale completed successfully.</DialogDescription>
+            </DialogHeader>
+            <div className="mt-4 rounded-lg border bg-emerald-50/60 p-3 text-sm dark:bg-emerald-950/20">
+              <div className="flex justify-between gap-3"><span className="text-muted-foreground">Receipt</span><span className="font-semibold">#{receiptData.sale.sale_number}</span></div>
+              <div className="flex justify-between gap-3"><span className="text-muted-foreground">Total</span><span className="font-bold">{formatUGX(Number(receiptData.total||0))}</span></div>
+            </div>
+            <div className="mt-5 flex gap-2">
+              <Button variant="outline" className="flex-1" onClick={()=>setShowSaleSuccess(false)}>View Receipt</Button>
+              <Button className="flex-1" onClick={()=>{setShowSaleSuccess(false); setReceiptData(null); setSelectedCustomer(null);}}>New Sale</Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
       <div className="max-w-md mx-auto p-4 space-y-4">
         <div className="text-center py-2">
           <p className={`text-sm font-semibold flex items-center justify-center gap-2 ${awaiting ? "text-blue-600" : pendingReceipt ? "text-amber-600" : "text-green-600"}`}>{awaiting ? <>✓ Bill submitted to cashier</> : pendingReceipt ? <>✓ Sale queued offline</> : <>✓ Sale Completed</>}</p>
@@ -814,9 +859,10 @@ export default function PosPage(){
         </div>
         <div className="flex gap-2">
           <Button onClick={printReceipt} className="flex-1"><ReceiptIcon className="h-4 w-4 mr-2"/>Print (58/80mm)</Button>
-          <Button variant="outline" onClick={()=>{setReceiptData(null); setSelectedCustomer(null);}} className="flex-1">New Sale</Button>
+          <Button variant="outline" onClick={()=>{setShowSaleSuccess(false); setReceiptData(null); setSelectedCustomer(null);}} className="flex-1">New Sale</Button>
         </div>
       </div>
+      </>
     );
   }
 
@@ -948,9 +994,9 @@ export default function PosPage(){
                         <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive shrink-0" onClick={()=>removeItem(it.product_id)} aria-label="Remove"><Trash2 className="h-4 w-4"/></Button>
                       </div>
                       <div className="flex items-center gap-1">
-                        <Button variant="outline" size="icon" className="h-8 w-8" onClick={()=>updateQty(it.product_id,-1)} aria-label="Decrease"><Minus className="h-4 w-4"/></Button>
-                        <Input value={it.quantity} onChange={e=>updateQtyDirect(it.product_id, e.target.value)} className="w-14 text-center h-8" aria-label="Quantity"/>
-                        <Button variant="outline" size="icon" className="h-8 w-8" onClick={()=>updateQty(it.product_id,1)} aria-label="Increase"><Plus className="h-4 w-4"/></Button>
+                        <Button variant="outline" size="icon" className="h-8 w-8" onClick={()=>updateQty(it.product_id,-1)} aria-label="Decrease quantity"><Minus className="h-4 w-4"/></Button>
+                        <Input type="number" min={1} step={1} inputMode="numeric" value={it.quantity} onChange={e=>setQtyFromInput(it.product_id, e.target.value)} onBlur={(e)=>{ if(e.target.value.trim()==='' || Number(e.target.value)<=0) setQtyFromInput(it.product_id,'1'); }} className="w-16 text-center h-8" aria-label="Quantity" title="Type quantity or use +/-" />
+                        <Button variant="outline" size="icon" className="h-8 w-8" onClick={()=>updateQty(it.product_id,1)} aria-label="Increase quantity"><Plus className="h-4 w-4"/></Button>
                         <div className="ml-auto text-right">
                           <p className="font-medium text-sm">{formatUGX(lineTotal)}</p>
                           {lineDisc>0 && <p className="text-xs text-green-600">-{formatUGX(lineDisc)} discount</p>}
@@ -1057,9 +1103,9 @@ export default function PosPage(){
                       <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive shrink-0" onClick={()=>removeItem(it.product_id)}><Trash2 className="h-3.5 w-3.5"/></Button>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <Button variant="outline" size="icon" className="h-7 w-7" onClick={()=>updateQty(it.product_id,-1)}><Minus className="h-3.5 w-3.5"/></Button>
-                      <Input value={it.quantity} onChange={e=>updateQtyDirect(it.product_id, e.target.value)} className="w-12 text-center h-7 text-sm"/>
-                      <Button variant="outline" size="icon" className="h-7 w-7" onClick={()=>updateQty(it.product_id,1)}><Plus className="h-3.5 w-3.5"/></Button>
+                      <Button variant="outline" size="icon" className="h-7 w-7" onClick={()=>updateQty(it.product_id,-1)} aria-label="Decrease quantity"><Minus className="h-3.5 w-3.5"/></Button>
+                      <Input type="number" min={1} step={1} inputMode="numeric" value={it.quantity} onChange={e=>setQtyFromInput(it.product_id, e.target.value)} onBlur={(e)=>{ if(e.target.value.trim()==='' || Number(e.target.value)<=0) setQtyFromInput(it.product_id,'1'); }} className="w-14 text-center h-7 text-sm" aria-label="Quantity" title="Type quantity or use +/-" />
+                      <Button variant="outline" size="icon" className="h-7 w-7" onClick={()=>updateQty(it.product_id,1)} aria-label="Increase quantity"><Plus className="h-3.5 w-3.5"/></Button>
                       <span className="ml-auto text-xs text-muted-foreground">{formatUGX(it.unit_price)} x {it.quantity}</span>
                     </div>
                     <div className="flex gap-1.5 items-center">

@@ -2,7 +2,11 @@
 
 import { cachedFetch } from "./cached-fetch";
 import { refreshConnectivity } from "./connectivity";
-import { getSyncOrgId } from "./identity";
+import {
+  getIdentityScope,
+  getSessionGeneration,
+  isIdentityCurrent,
+} from "./identity";
 
 const BOOTSTRAP_TTL_MS = 6 * 60 * 60 * 1000;
 const CONCURRENCY = 4;
@@ -38,8 +42,8 @@ const ENDPOINTS = [
   "/api/notifications",
 ];
 
-function markerKey(): string {
-  return `mediflow_offline_bootstrap_${getSyncOrgId() ?? "anonymous"}`;
+function markerKey(scope: string): string {
+  return `mediflow_offline_bootstrap_${encodeURIComponent(scope)}`;
 }
 
 async function mapWithConcurrency<T>(items: string[], limit: number, task: (item: string) => Promise<T>): Promise<T[]> {
@@ -60,9 +64,13 @@ async function mapWithConcurrency<T>(items: string[], limit: number, task: (item
 
 export async function bootstrapOfflineData(force = false): Promise<number> {
   if (typeof window === "undefined" || !navigator.onLine) return 0;
+  const scope = getIdentityScope();
+  if (!scope) return 0;
+  const generation = getSessionGeneration();
   if (!(await refreshConnectivity())) return 0;
 
-  const key = markerKey();
+  if (!isIdentityCurrent(scope, generation)) return 0;
+  const key = markerKey(scope);
   const last = Number(localStorage.getItem(key) ?? 0);
   if (!force && last > 0 && Date.now() - last < BOOTSTRAP_TTL_MS) return 0;
 
@@ -75,6 +83,7 @@ export async function bootstrapOfflineData(force = false): Promise<number> {
     }
   });
 
+  if (!isIdentityCurrent(scope, generation)) return 0;
   const stored = results.filter(Boolean).length;
   if (stored > 0) localStorage.setItem(key, String(Date.now()));
   return stored;

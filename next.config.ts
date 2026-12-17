@@ -1,9 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 import withSerwistInit from "@serwist/next";
 import type { NextConfig } from "next";
 
 const revision = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout?.trim() || randomUUID();
+// Dynamic routes are re-fetched on every build so the precached offline shell
+// can never drift from the deployed login page. Static assets use the stable
+// git revision above to avoid needless re-downloads.
+const pageRevision = `${revision}:${randomUUID()}`;
 
 const withSerwist = withSerwistInit({
   swSrc: "src/sw.ts",
@@ -12,11 +17,15 @@ const withSerwist = withSerwistInit({
   reloadOnOnline: false,
   cacheOnNavigation: true,
   additionalPrecacheEntries: [
-    { url: "/offline.html", revision },
     { url: "/manifest.json", revision },
     { url: "/icon-32.png", revision },
     { url: "/icon-192.png", revision },
     { url: "/icon-512.png", revision },
+    // Guarantees the app can always be opened offline even before the runtime
+    // shell warmer has run (fresh install, cleared storage, after logout).
+    { url: "/offline.html", revision: pageRevision },
+    { url: "/auth/login", revision: pageRevision },
+    { url: "/", revision: pageRevision },
   ],
   exclude: [/\.map$/, /^manifest.*\.js$/],
 });
@@ -69,3 +78,5 @@ const nextConfig: NextConfig = {
 };
 
 export default withSerwist(nextConfig);
+
+initOpenNextCloudflareForDev();

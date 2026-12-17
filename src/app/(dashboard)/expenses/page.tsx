@@ -120,6 +120,12 @@ export default function ExpensesPage(){
     const id=setInterval(()=> getExpensePendingCount().then(c=>setPendingCount(c)).catch(()=>{}), 5000);
     return ()=>clearInterval(id);
   },[]);
+  React.useEffect(()=>{
+    if(!form.branch_id) return;
+    cachedFetch<any>(`/api/cash?registers=1&branch_id=${form.branch_id}`)
+      .then((r:any)=> setCashAccounts(Array.isArray(r)?r:(r?.data??[])))
+      .catch(()=>{});
+  },[form.branch_id]);
 
   const resetCreateForm=React.useCallback(()=>{
     try {
@@ -228,14 +234,14 @@ export default function ExpensesPage(){
     if(!canCreate) return alert("You do not have permission to create expenses.");
     const selectedCategory = categories.find(c=> (c.value??c.id)===form.category_id);
     const categoryId = isUuid(form.category_id) ? form.category_id : undefined;
-    const categoryText = selectedCategory?.code ?? selectedCategory?.label ?? selectedCategory?.name ?? (!isUuid(form.category_id) ? form.category_id : undefined);
+    const categoryText = (selectedCategory?.code ?? selectedCategory?.label ?? selectedCategory?.name ?? (!isUuid(form.category_id) ? String(form.category_id).trim() : "")) || undefined;
     const amount = Number(form.amount);
     const tax = Number(form.tax_amount ?? 0);
     const total = form.tax_inclusive ? amount : amount + tax;
     const attachmentRequested = !!(createAttachment.file_name || createAttachment.file_url);
     const lines = form.lines.map(l=>({
       category_id: isUuid(l.category_id) ? l.category_id : undefined,
-      description: l.description,
+      description: l.description || undefined,
       amount: Number(l.amount),
       tax_amount: Number(l.tax_amount ?? 0),
     }));
@@ -245,21 +251,21 @@ export default function ExpensesPage(){
       category: categoryText,
       supplier_id: isUuid(form.supplier_id) ? form.supplier_id : null,
       description: form.description.trim(),
-      reference_number: form.reference_number || null,
+      reference_number: form.reference_number.trim() || null,
       amount,
       tax_amount: tax,
-      tax_inclusive: form.tax_inclusive,
-      currency: form.currency,
-      exchange_rate: Number(form.exchange_rate ?? 1),
-      payment_method: form.payment_method,
+      tax_inclusive: !!form.tax_inclusive,
+      currency: form.currency || "UGX",
+      exchange_rate: Number(form.exchange_rate ?? 1) || 1,
+      payment_method: form.payment_method || "CASH",
       payment_account_id: isUuid(form.payment_account_id) ? form.payment_account_id : null,
       expense_date: form.expense_date,
-      notes: form.notes || null,
+      notes: form.notes.trim() || null,
       lines: lines.length ? lines : undefined,
       idempotency_key: isOnline ? crypto.randomUUID() : undefined,
     };
     if(!payload.branch_id) return alert("Branch is required.");
-    if(!payload.category_id && !payload.category) return alert("Category is required.");
+    if(!payload.category_id && !payload.category) return alert("Expense type/category is required.");
     if(!payload.description) return alert("Description is required.");
     if(!Number.isFinite(amount) || amount <= 0) return alert("Amount must be greater than 0.");
     if(!Number.isFinite(tax) || tax < 0) return alert("Tax cannot be negative.");
@@ -267,10 +273,10 @@ export default function ExpensesPage(){
     if(lines.length){
       if(lines.some(l => !Number.isFinite(l.amount) || l.amount <= 0)) return alert("Each line amount must be greater than 0.");
       const lineTotal = lines.reduce((s,l)=> s + l.amount + l.tax_amount, 0);
-      if(Math.abs(lineTotal-total)>0.01) return alert(`Line total ${lineTotal} must equal expense total ${total}`);
+      if(Math.abs(lineTotal-total)>0.01) return alert(`Line total ${lineTotal.toLocaleString()} must equal expense total ${total.toLocaleString()}`);
     }
     if(attachmentRequested){
-      if(!createAttachment.file_name.trim() || !createAttachment.file_url.trim()) return alert("Enter both the receipt file name and URL.");
+      if(!createAttachment.file_name.trim() || !createAttachment.file_url.trim()) return alert("Enter both receipt file name and URL, or leave both blank.");
       if(!isHttpUrl(createAttachment.file_url)) return alert("Receipt URL must start with http:// or https://");
     }
     setBusy("create");
@@ -594,78 +600,83 @@ export default function ExpensesPage(){
           <DialogHeader><DialogTitle>New Expense — Guided Workflow</DialogTitle><DialogDescription>Step 1 Basic → Step 2 Financial (Tax lines) → Step 3 Payment → Step 4 Evidence • Server-generated EXP- number • Idempotent • Branch-scoped</DialogDescription></DialogHeader>
           <Tabs value={createTab} onValueChange={setCreateTab}>
             <TabsList className="flex flex-wrap h-auto">
-              <TabsTrigger value="basic">Basic</TabsTrigger>
-              <TabsTrigger value="financial">Financial</TabsTrigger>
-              <TabsTrigger value="payment">Payment</TabsTrigger>
-              <TabsTrigger value="evidence">Evidence</TabsTrigger>
+              <TabsTrigger value="basic">1. Basic</TabsTrigger>
+              <TabsTrigger value="financial">2. Financial (Optional)</TabsTrigger>
+              <TabsTrigger value="payment">3. Payment (Optional)</TabsTrigger>
+              <TabsTrigger value="evidence">4. Receipt (Optional)</TabsTrigger>
             </TabsList>
             <TabsContent value="basic" className="mt-4 space-y-4">
                 <div className="space-y-3">
                   <div className="grid gap-4 md:grid-cols-2">
                     <div><Label>Branch *</Label><Select value={form.branch_id} onChange={e=>setForm({...form, branch_id:e.target.value})}><option value="">Select branch</option>{branches.map(b=><option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}</Select></div>
-                    <div><Label>Category *</Label><Select value={form.category_id} onChange={e=>setForm({...form, category_id:e.target.value})}><option value="">Select category</option>{categories.map(c=><option key={c.value??c.id} value={c.value??c.id}>{c.label ?? c.name} — {c.code}</option>)}</Select></div>
+                    <div><Label>Expense Type / Category *</Label><Select value={form.category_id} onChange={e=>setForm({...form, category_id:e.target.value})}><option value="">Select category</option>{categories.map(c=><option key={c.value??c.id} value={c.value??c.id}>{c.label ?? c.name}{c.code ? ` (${c.code})` : ""}</option>)}</Select></div>
                   </div>
                   <div className="grid gap-4 md:grid-cols-2">
-                    <div><Label>Payee / Vendor</Label><Select value={form.supplier_id} onChange={e=>setForm({...form, supplier_id:e.target.value})}><option value="">No payee / Walk-in</option>{suppliers.map(s=><option key={s.id} value={s.id}>{s.name} — {s.phone ?? ""}</option>)}</Select><p className="text-[10px] text-muted-foreground">Reuses Suppliers module — <a href="/suppliers" className="underline">View Payee</a> navigates to supplier profile</p></div>
+                    <div><Label>Recorded By</Label><Input value="You (current user)" disabled /><p className="text-[10px] text-muted-foreground">Captured automatically for audit.</p></div>
                     <div><Label>Expense Date *</Label><Input type="date" value={form.expense_date} onChange={e=>setForm({...form, expense_date:e.target.value})}/></div>
                   </div>
-                  <div><Label>Description *</Label><Input value={form.description} onChange={e=>setForm({...form, description:e.target.value})} placeholder="What was this expense for?"/><p className="text-[10px] text-muted-foreground">If description looks like inventory purchase, system will warn: Use Purchasing instead.</p></div>
+                  <div><Label>Description *</Label><Input value={form.description} onChange={e=>setForm({...form, description:e.target.value})} placeholder="What was this expense for?"/></div>
                   <div className="grid gap-4 md:grid-cols-2">
-                    <div><Label>Reference #</Label><Input value={form.reference_number} onChange={e=>setForm({...form, reference_number:e.target.value})} placeholder="Invoice/receipt ref (unique)"/></div>
-                    <div><Label>Notes</Label><Input value={form.notes} onChange={e=>setForm({...form, notes:e.target.value})} placeholder="Additional notes"/></div>
+                    <div><Label>Amount (UGX) *</Label><Input type="number" min="0.01" step="0.01" value={form.amount} onChange={e=>setForm({...form, amount:e.target.value})} placeholder="0.00"/></div>
+                    <div><Label>Payee / Vendor (Optional)</Label><Select value={form.supplier_id} onChange={e=>setForm({...form, supplier_id:e.target.value})}><option value="">No payee / Walk-in</option>{suppliers.map(s=><option key={s.id} value={s.id}>{s.name}{s.phone ? ` — ${s.phone}` : ""}</option>)}</Select></div>
                   </div>
-                  <Button variant="outline" className="w-full" onClick={()=>setCreateTab("financial")}>Next: Financial →</Button>
+                  <p className="text-xs text-muted-foreground">Only the fields marked * are required. You can save now and add receipt/payment details later.</p>
+                  <Button variant="outline" className="w-full" onClick={()=>setCreateTab("financial")}>Next: Optional Details</Button>
                 </div>
             </TabsContent>
             <TabsContent value="financial" className="mt-4 space-y-4">
                 <div className="space-y-3">
+                  <p className="text-xs text-muted-foreground">Optional. Use this only when you need tax, currency, or line-item breakdown.</p>
                   <div className="grid gap-4 md:grid-cols-3">
-                    <div><Label>Amount * (UGX)</Label><Input type="number" value={form.amount} onChange={e=>setForm({...form, amount:e.target.value})} placeholder="0.00"/></div>
-                    <div><Label>Tax (UGX)</Label><Input type="number" value={form.tax_amount} onChange={e=>setForm({...form, tax_amount:e.target.value})}/></div>
+                    <div><Label>Amount * (UGX)</Label><Input type="number" min="0.01" step="0.01" value={form.amount} onChange={e=>setForm({...form, amount:e.target.value})} placeholder="0.00"/></div>
+                    <div><Label>Tax (UGX, Optional)</Label><Input type="number" min="0" step="0.01" value={form.tax_amount} onChange={e=>setForm({...form, tax_amount:e.target.value})}/></div>
                     <div className="flex flex-col justify-end"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.tax_inclusive} onChange={e=>setForm({...form, tax_inclusive:e.target.checked})}/> Tax inclusive</label></div>
                   </div>
                   <div className="grid gap-4 md:grid-cols-3">
-                    <div><Label>Currency</Label><Select value={form.currency} onChange={e=>setForm({...form, currency:e.target.value})}><option value="UGX">UGX</option><option value="USD">USD</option><option value="KES">KES</option></Select></div>
-                    <div><Label>Exchange Rate</Label><Input type="number" value={form.exchange_rate} onChange={e=>setForm({...form, exchange_rate:e.target.value})}/></div>
+                    <div><Label>Currency (Optional)</Label><Select value={form.currency} onChange={e=>setForm({...form, currency:e.target.value})}><option value="UGX">UGX</option><option value="USD">USD</option><option value="KES">KES</option></Select></div>
+                    <div><Label>Exchange Rate (Optional)</Label><Input type="number" min="0" step="0.000001" value={form.exchange_rate} onChange={e=>setForm({...form, exchange_rate:e.target.value})}/></div>
                     <div className="border rounded p-2 bg-muted/20 text-center"><div className="text-xs">Total</div><div className="font-bold">UGX {(form.tax_inclusive ? Number(form.amount||0) : Number(form.amount||0)+Number(form.tax_amount||0)).toLocaleString()}</div></div>
                   </div>
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between"><h4 className="font-medium">Multi-line (optional)</h4><Button variant="outline" size="sm" onClick={addLine}>Add Line</Button></div>
+                    <div className="flex items-center justify-between"><h4 className="font-medium">Line Items (Optional)</h4><Button variant="outline" size="sm" onClick={addLine}>Add Line</Button></div>
                     {form.lines.map((l:any,i:number)=>(
                       <div key={i} className="grid gap-2 md:grid-cols-12 items-end border rounded p-2">
                         <div className="md:col-span-4"><Label className="text-xs">Category</Label><Select value={l.category_id} onChange={e=>updateLine(i,{category_id:e.target.value})}><option value="">Same as header</option>{categories.map(c=><option key={c.value??c.id} value={c.value??c.id}>{c.label ?? c.name}</option>)}</Select></div>
-                        <div className="md:col-span-3"><Label className="text-xs">Desc</Label><Input value={l.description} onChange={e=>updateLine(i,{description:e.target.value})} placeholder="Cleaning etc"/></div>
-                        <div><Label className="text-xs">Amount</Label><Input type="number" value={l.amount} onChange={e=>updateLine(i,{amount:Number(e.target.value)})}/></div>
-                        <div><Label className="text-xs">Tax</Label><Input type="number" value={l.tax_amount} onChange={e=>updateLine(i,{tax_amount:Number(e.target.value)})}/></div>
-                        <div><Button variant="ghost" size="icon" onClick={()=>removeLine(i)}><Trash2 className="h-4 w-4"/></Button></div>
+                        <div className="md:col-span-3"><Label className="text-xs">Description</Label><Input value={l.description} onChange={e=>updateLine(i,{description:e.target.value})} placeholder="Optional line note"/></div>
+                        <div className="md:col-span-2"><Label className="text-xs">Amount</Label><Input type="number" min="0.01" step="0.01" value={l.amount} onChange={e=>updateLine(i,{amount:Number(e.target.value)})}/></div>
+                        <div className="md:col-span-2"><Label className="text-xs">Tax</Label><Input type="number" min="0" step="0.01" value={l.tax_amount} onChange={e=>updateLine(i,{tax_amount:Number(e.target.value)})}/></div>
+                        <div className="md:col-span-1"><Button variant="ghost" size="icon" onClick={()=>removeLine(i)} title="Remove line"><Trash2 className="h-4 w-4"/></Button></div>
                       </div>
                     ))}
-                    {form.lines.length>0 && <p className="text-xs">Sum lines = {form.lines.reduce((s:any,l:any)=>s+Number(l.amount)+Number(l.tax_amount??0),0).toLocaleString()} — must equal total {(form.tax_inclusive ? Number(form.amount||0) : Number(form.amount||0)+Number(form.tax_amount||0)).toLocaleString()}</p>}
+                    {form.lines.length>0 && <p className="text-xs text-muted-foreground">Lines total: UGX {form.lines.reduce((s:any,l:any)=>s+Number(l.amount)+Number(l.tax_amount??0),0).toLocaleString()} (must equal Total).</p>}
                   </div>
-                  <div className="flex gap-2"><Button variant="outline" className="flex-1" onClick={()=>setCreateTab("basic")}>Back</Button><Button className="flex-1" onClick={()=>setCreateTab("payment")}>Next: Payment →</Button></div>
+                  <div className="flex gap-2"><Button variant="outline" className="flex-1" onClick={()=>setCreateTab("basic")}>Back</Button><Button className="flex-1" onClick={()=>setCreateTab("payment")}>Next: Payment (Optional)</Button></div>
                 </div>
             </TabsContent>
             <TabsContent value="payment" className="mt-4 space-y-4">
                 <div className="space-y-3">
+                  <p className="text-xs text-muted-foreground">Optional now. Needed when you mark the expense as paid (cash methods require an open cash session for the selected register).</p>
                   <div className="grid gap-4 md:grid-cols-2">
-                    <div><Label>Payment Method *</Label><Select value={form.payment_method} onChange={e=>setForm({...form, payment_method:e.target.value})}><option value="CASH">Cash</option><option value="PETTY_CASH">Petty Cash</option><option value="BANK">Bank</option><option value="MOBILE_MONEY">Mobile Money</option><option value="CARD">Card</option><option value="OTHER">Other</option></Select></div>
-                    <div><Label>Payment Account</Label><Select value={form.payment_account_id} onChange={e=>setForm({...form, payment_account_id:e.target.value})}><option value="">Select account / cash session</option>{cashAccounts.map(a=><option key={a.id} value={a.id}>{a.name ?? a.code ?? a.id.slice(0,8)}</option>)}</Select></div>
+                    <div><Label>Payment Method (Optional)</Label><Select value={form.payment_method} onChange={e=>setForm({...form, payment_method:e.target.value})}><option value="CASH">Cash</option><option value="PETTY_CASH">Petty Cash</option><option value="BANK">Bank</option><option value="MOBILE_MONEY">Mobile Money</option><option value="CARD">Card</option><option value="OTHER">Other</option></Select></div>
+                    <div><Label>Payment Account / Register (Optional)</Label><Select value={form.payment_account_id} onChange={e=>setForm({...form, payment_account_id:e.target.value})}><option value="">Select account (optional)</option>{cashAccounts.map(a=><option key={a.id} value={a.id}>{a.name ?? a.code ?? a.id.slice(0,8)}</option>)}</Select></div>
                   </div>
-                  <p className="text-xs text-muted-foreground">When Paid: creates cash movement, updates account balance, creates ledger entry, records paying user & date. Idempotent — retry safe.</p>
-                  <div className="flex gap-2"><Button variant="outline" className="flex-1" onClick={()=>setCreateTab("financial")}>Back</Button><Button className="flex-1" onClick={()=>setCreateTab("evidence")}>Next: Evidence →</Button></div>
+                  <div className="flex gap-2"><Button variant="outline" className="flex-1" onClick={()=>setCreateTab("financial")}>Back</Button><Button className="flex-1" onClick={()=>setCreateTab("evidence")}>Next: Receipt (Optional)</Button></div>
                 </div>
             </TabsContent>
             <TabsContent value="evidence" className="mt-4 space-y-4">
                 <div className="space-y-3">
-                  <p className="text-sm">Attach a receipt now, or later from Detail → Attachments. You can also paste URL now and it will be attached after save.</p>
+                  <p className="text-sm text-muted-foreground">Optional. Leave blank if you don’t have a receipt now — you can attach it later from the expense detail.</p>
                   <div className="grid gap-3 md:grid-cols-2">
-                    <div><Label>Receipt File Name</Label><Input value={createAttachment.file_name} onChange={e=>setCreateAttachment({...createAttachment, file_name:e.target.value})} placeholder="receipt_001.pdf"/></div>
-                    <div><Label>Document Type</Label><Select value={createAttachment.document_type} onChange={e=>setCreateAttachment({...createAttachment, document_type:e.target.value})}><option value="RECEIPT">Receipt</option><option value="INVOICE">Invoice</option><option value="PHOTO">Photo</option><option value="PDF">PDF</option><option value="OTHER">Other</option></Select></div>
+                    <div><Label>Receipt File Name (Optional)</Label><Input value={createAttachment.file_name} onChange={e=>setCreateAttachment({...createAttachment, file_name:e.target.value})} placeholder="receipt_001.pdf"/></div>
+                    <div><Label>Document Type (Optional)</Label><Select value={createAttachment.document_type} onChange={e=>setCreateAttachment({...createAttachment, document_type:e.target.value})}><option value="RECEIPT">Receipt</option><option value="INVOICE">Invoice</option><option value="PHOTO">Photo</option><option value="PDF">PDF</option><option value="OTHER">Other</option></Select></div>
                   </div>
-                  <div><Label>Receipt URL</Label><Input value={createAttachment.file_url} onChange={e=>setCreateAttachment({...createAttachment, file_url:e.target.value})} placeholder="https://.../receipt.pdf"/></div>
-                  <div className="border rounded p-3 bg-amber-50 dark:bg-amber-950/20 text-xs"><AlertTriangle className="h-4 w-4 inline mr-1"/>Operating expense vs Inventory purchase — Electricity → Expense path; Medicines for resale → Purchase Order → GRN → Inventory → Supplier Payable</div>
-                  <Button onClick={submitCreate} disabled={!!busy} className="w-full">{busy==="create" ? "Saving..." : "Save DRAFT (EXP- server generated)"} {isOnline?"":"(offline queued)"}</Button>
-                  <p className="text-xs text-center text-muted-foreground">DRAFT → Submit → Pending → Approve → Pay → Posted → Ledger/P&L/CashFlow</p>
+                  <div><Label>Receipt URL (Optional)</Label><Input value={createAttachment.file_url} onChange={e=>setCreateAttachment({...createAttachment, file_url:e.target.value})} placeholder="https://.../receipt.pdf"/></div>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <div><Label>Reference # (Optional)</Label><Input value={form.reference_number} onChange={e=>setForm({...form, reference_number:e.target.value})} placeholder="Invoice/receipt reference"/></div>
+                    <div><Label>Notes (Optional)</Label><Input value={form.notes} onChange={e=>setForm({...form, notes:e.target.value})} placeholder="Additional notes"/></div>
+                  </div>
+                  <Button onClick={submitCreate} disabled={!!busy} className="w-full">{busy==="create" ? "Saving..." : "Save Expense (Draft)"} {isOnline?"":"(offline queued)"}</Button>
+                  <p className="text-xs text-center text-muted-foreground">Saves as Draft. You can Submit/Approve/Pay later from the expense record.</p>
                 </div>
             </TabsContent>
           </Tabs>

@@ -1,16 +1,46 @@
 import { db } from "./db";
 import type { SyncQueueEntry } from "./db";
-import { getSyncOrgId } from "./identity";
+import {
+  fetchForSession,
+  getActiveIdentityMode,
+  getIdentityScope,
+  getSessionGeneration,
+  getSyncOwner,
+  isIdentityCurrent,
+} from "./identity";
 import { isServerReachable, refreshConnectivity } from "./connectivity";
 import { requestBackgroundSync } from "./pwa";
 
-// A queued entry is visible to / replayable under an account when it belongs to
-// that account's organization, or is unowned (pre-scoping legacy row). Entries
-// owned by another organization are left untouched.
-function ownedByCurrentOrg(entry: { organization_id?: string | null }): boolean {
-  const orgId = getSyncOrgId();
-  const eo = entry.organization_id ?? null;
-  return orgId ? eo === orgId : eo === null;
+function ownedByCurrentIdentity(entry: { organization_id?: string | null; user_id?: string | null }): boolean {
+  const owner = getSyncOwner();
+  return !!owner &&
+    entry.organization_id === owner.organization_id &&
+    entry.user_id === owner.user_id;
+}
+
+export async function listCurrentSyncQueue(): Promise<SyncQueueEntry[]> {
+  const owner = getSyncOwner();
+  if (!owner) return [];
+  try {
+    const rows = await db.syncQueue.toArray();
+    return rows
+      .filter(ownedByCurrentIdentity)
+      .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+  } catch {
+    return [];
+  }
+}
+
+export async function countCurrentSyncQueue(
+  table?: string | string[],
+  statuses: SyncQueueEntry["status"][] = ["pending", "processing", "failed"],
+): Promise<number> {
+  const allowedTables = table ? new Set(Array.isArray(table) ? table : [table]) : null;
+  const rows = await listCurrentSyncQueue();
+  return rows.filter((entry) =>
+    statuses.includes(entry.status) &&
+    (!allowedTables || allowedTables.has(entry.table_name)),
+  ).length;
 }
 
 export async function addToSyncQueue(entry: {
@@ -58,7 +88,7 @@ export async function queuePurchaseCreate(payload: Record<string, unknown>): Pro
     operation_id: op,
     table_name: "purchases",
     operation: "create",
-    payload: { ...payload, _offlineId: id, _operationId: op },
+    payload: { ...payload, operation_id: op, _offlineId: id, _operationId: op },
     status: "pending",
     created_at: new Date().toISOString(),
     retries: 0,
@@ -162,11 +192,7 @@ export async function queueSupplierPayment(payload: Record<string, unknown>): Pr
 }
 
 export async function getSupplierPaymentPendingCount(): Promise<number> {
-  try {
-    const c = await db.cachedSupplierPayments.where("sync_status").equals("pending").count();
-    const q = await db.syncQueue.where("table_name").equals("supplier_payments").and((e) => e.status === "pending").count();
-    return Math.max(c, q);
-  } catch { return 0; }
+  return countCurrentSyncQueue("supplier_payments");
 }
 
 export async function queueSupplierCreate(payload: Record<string, unknown>): Promise<string> {
@@ -219,11 +245,7 @@ export async function queueSupplierUpdate(id: string, payload: Record<string, un
 }
 
 export async function getSupplierPendingCount(): Promise<number> {
-  try{
-    const c = await db.cachedSuppliers.where("sync_status").equals("pending").count();
-    const q = await db.syncQueue.where("table_name").equals("suppliers").count();
-    return Math.max(c, q);
-  }catch{ return 0; }
+  return countCurrentSyncQueue("suppliers");
 }
 
 export async function checkDuplicateOperation(operation_id: string): Promise<boolean> {
@@ -234,33 +256,16 @@ export async function checkDuplicateOperation(operation_id: string): Promise<boo
 }
 
 export async function getPendingCount(): Promise<number> {
-  try {
-    const rows = await db.syncQueue.where("status").equals("pending").toArray();
-    return rows.filter((e) => ownedByCurrentOrg(e)).length;
-  } catch {
-    return 0;
-  }
+  return countCurrentSyncQueue(undefined, ["pending"]);
 }
 
 export async function getFailedCount(): Promise<number> {
-  try {
-    const rows = await db.syncQueue.where("status").equals("failed").toArray();
-    return rows.filter((e) => ownedByCurrentOrg(e)).length;
-  } catch {
-    return 0;
-  }
+  return countCurrentSyncQueue(undefined, ["failed"]);
 }
 
-/** All queued entries visible to the current account (plus unowned legacy rows). */
+/** Only entries owned by the active user and organization are visible. */
 export async function listSyncQueue(): Promise<SyncQueueEntry[]> {
-  try {
-    const rows = await db.syncQueue.toArray();
-    return rows
-      .filter((e) => ownedByCurrentOrg(e))
-      .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
-  } catch {
-    return [];
-  }
+  return listCurrentSyncQueue();
 }
 
 export async function queueReturnCreate(payload: Record<string, unknown>, type: "SALES"|"PURCHASE"): Promise<string>{
@@ -273,15 +278,11 @@ export async function queueReturnCreate(payload: Record<string, unknown>, type: 
 }
 
 export async function getReturnsPendingCount(): Promise<number>{
-  try{ const c=await db.cachedReturns.where("sync_status").equals("pending").count(); const q=await db.syncQueue.where("table_name").equals("returns").count(); return Math.max(c,q); }catch{ return 0; }
+  return countCurrentSyncQueue("returns");
 }
 
 export async function getPurchasePendingCount(): Promise<number> {
-  try{
-    const c = await db.cachedPurchases.where("sync_status").equals("pending").count();
-    const q = await db.syncQueue.where("table_name").equals("purchases").count();
-    return Math.max(c, q);
-  }catch{ return 0; }
+  return countCurrentSyncQueue("purchases");
 }
 
 export async function queueExpenseCreate(payload: Record<string, unknown>): Promise<string> {
@@ -293,7 +294,7 @@ export async function queueExpenseCreate(payload: Record<string, unknown>): Prom
   return op;
 }
 export async function getExpensePendingCount(): Promise<number> {
-  try{ const c=await db.cachedExpenses.where("sync_status").equals("pending").count(); const q=await db.syncQueue.where("table_name").equals("expenses").count(); return Math.max(c,q); }catch{return 0;}
+  return countCurrentSyncQueue("expenses");
 }
 export async function queueCustomerCreate(payload: Record<string, unknown>): Promise<string> {
   const op=crypto.randomUUID(); const id=crypto.randomUUID();
@@ -309,7 +310,7 @@ export async function queueCustomerUpdate(id:string, payload: Record<string, unk
   return op;
 }
 export async function getCustomerPendingCount(): Promise<number>{
-  try{ const c=await db.cachedCustomers.where("sync_status").equals("pending").count(); const q=await db.syncQueue.where("table_name").equals("customers").count(); return Math.max(c,q);}catch{return 0;}
+  return countCurrentSyncQueue("customers");
 }
 
 // ---------------------------------------------------------------------------
@@ -446,21 +447,11 @@ async function queueGenericCreate(
 }
 
 export async function getCashPendingCount(): Promise<number> {
-  try {
-    const s = await db.cachedCashSessions.where("sync_status").equals("pending").count();
-    const m = await db.cachedCashMovements.where("sync_status").equals("pending").count();
-    const r = await db.cachedCashRegisters.where("sync_status").equals("pending").count();
-    const q = await db.syncQueue.where("table_name").equals("cash_sessions").or("table_name").equals("cash_movements").or("table_name").equals("cash_registers").count();
-    return Math.max(s + m + r, q);
-  } catch { return 0; }
+  return countCurrentSyncQueue(["cash_sessions", "cash_movements", "cash_registers"]);
 }
 
 export async function getProductPendingCount(): Promise<number> {
-  try {
-    const c = await db.cachedProducts.where("sync_status").equals("pending").count();
-    const q = await db.syncQueue.where("table_name").equals("products").count();
-    return Math.max(c, q);
-  } catch { return 0; }
+  return countCurrentSyncQueue("products");
 }
 
 // ---------------------------------------------------------------------------
@@ -524,11 +515,7 @@ export function queueDisposalUpdate(localId: string, action: "approve" | "dispos
 }
 
 export async function getDisposalPendingCount(): Promise<number> {
-  try {
-    const c = await db.cachedDisposals.where("sync_status").equals("pending").count();
-    const q = await db.syncQueue.where("table_name").equals("disposals").count();
-    return Math.max(c, q);
-  } catch { return 0; }
+  return countCurrentSyncQueue("disposals");
 }
 
 // ---------------------------------------------------------------------------
@@ -581,11 +568,7 @@ export function queueTransferStatus(localId: string, action: "request" | "approv
 }
 
 export async function getTransferPendingCount(): Promise<number> {
-  try {
-    const c = await db.cachedTransfers.where("sync_status").equals("pending").count();
-    const q = await db.syncQueue.where("table_name").equals("transfers").count();
-    return Math.max(c, q);
-  } catch { return 0; }
+  return countCurrentSyncQueue("transfers");
 }
 
 // ---------------------------------------------------------------------------
@@ -636,11 +619,7 @@ export function queueStockCountAction(localId: string, action: "approve" | "post
 }
 
 export async function getStockCountPendingCount(): Promise<number> {
-  try {
-    const c = await db.cachedStockCounts.where("sync_status").equals("pending").count();
-    const q = await db.syncQueue.where("table_name").equals("stock_counts").count();
-    return Math.max(c, q);
-  } catch { return 0; }
+  return countCurrentSyncQueue("stock_counts");
 }
 
 // ---------------------------------------------------------------------------
@@ -780,12 +759,7 @@ export function queueReturnAction(id: string, action: string, extra?: Record<str
 }
 
 export async function getPendingCountByTable(table: string): Promise<number> {
-  try {
-    const rows = await db.syncQueue.where("table_name").equals(table).and((e) => e.status === "pending").toArray();
-    return rows.filter((e) => ownedByCurrentOrg(e)).length;
-  } catch {
-    return 0;
-  }
+  return countCurrentSyncQueue(table, ["pending"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -823,12 +797,7 @@ export function queueBranchSave(payload: Record<string, unknown>, operation: "cr
 }
 
 export async function getBranchPendingCount(): Promise<number> {
-  try {
-    const rows = await db.syncQueue.where("table_name").equals("branches").and((e) => e.status === "pending").toArray();
-    return rows.filter((e) => ownedByCurrentOrg(e)).length;
-  } catch {
-    return 0;
-  }
+  return countCurrentSyncQueue("branches", ["pending"]);
 }
 
 async function runSyncQueue(): Promise<{
@@ -836,6 +805,15 @@ async function runSyncQueue(): Promise<{
   failed: number;
   pending: number;
 }> {
+  const owner = getSyncOwner();
+  const scope = getIdentityScope();
+  const runGeneration = getSessionGeneration();
+  if (!owner || !scope || getActiveIdentityMode() !== "verified") {
+    return { processed: 0, failed: 0, pending: 0 };
+  }
+  const fetch: typeof globalThis.fetch = (input, init) =>
+    fetchForSession(input, init, runGeneration);
+
   // Recover entries that were interrupted mid-flight (tab closed, crash, or the
   // network dropping while an entry was marked "processing"). Without this they
   // stay "processing" forever: they are excluded from the pending count and from
@@ -844,7 +822,8 @@ async function runSyncQueue(): Promise<{
   try {
     const STALE_MS = 60_000;
     const now = Date.now();
-    const stuck = await db.syncQueue.where("status").equals("processing").toArray();
+    const stuck = (await db.syncQueue.where("status").equals("processing").toArray())
+      .filter(ownedByCurrentIdentity);
     for (const s of stuck) {
       const at = s.last_attempt_at ? new Date(s.last_attempt_at).getTime() : 0;
       if (!at || now - at > STALE_MS) {
@@ -852,30 +831,11 @@ async function runSyncQueue(): Promise<{
       }
     }
   } catch {
-    /* recovery is best-effort — never block a drain */
-  }
-
-  const orgId = getSyncOrgId();
-
-  // Claim legacy (pre-scoping) rows — they carry no organization_id — for the
-  // account that is signed in now. This keeps previously-queued offline work
-  // from being stranded while ensuring it stops showing up under every account.
-  if (orgId) {
-    try {
-      const unowned = await db.syncQueue.filter((e) => e.organization_id == null).toArray();
-      for (const u of unowned) {
-        await db.syncQueue.update(u.id, { organization_id: orgId } as any);
-      }
-    } catch {
-      /* claiming is best-effort */
-    }
+    if (!isIdentityCurrent(scope, runGeneration)) return { processed: 0, failed: 0, pending: 0 };
   }
 
   const pending = (await db.syncQueue.where("status").equals("pending").toArray())
-    // Only replay this account's queue. A browser-scoped IndexedDB is shared by
-    // every organization on the device; replaying a foreign row under the wrong
-    // session would fail authorization and leak one tenant's data into another.
-    .filter((e) => ownedByCurrentOrg(e))
+    .filter(ownedByCurrentIdentity)
     // Replay in the order work was queued — critical for offline POS + cash:
     // a queued session open must reach the server before the cash sales /
     // movements recorded against it, otherwise they'd fail with "no cash session".
@@ -885,6 +845,7 @@ async function runSyncQueue(): Promise<{
   let failed = 0;
 
   for (const entry of pending) {
+    if (!isIdentityCurrent(scope, runGeneration)) break;
     try {
       await db.syncQueue.update(entry.id, { status: "processing", last_attempt_at: new Date().toISOString() });
 
@@ -1314,6 +1275,10 @@ async function runSyncQueue(): Promise<{
       }
 
       const json = await response.json().catch(() => ({}));
+      if (!isIdentityCurrent(scope, runGeneration)) {
+        await db.syncQueue.update(entry.id, { status: "pending", error: null } as any);
+        break;
+      }
 
       if (!response.ok) {
         const msg: string = json?.error ?? `Sync failed: ${response.status}`;
@@ -1387,6 +1352,10 @@ async function runSyncQueue(): Promise<{
       await db.syncQueue.delete(entry.id);
       processed++;
     } catch (e: any) {
+      if (!isIdentityCurrent(scope, runGeneration)) {
+        await db.syncQueue.update(entry.id, { status: "pending", error: null } as any);
+        break;
+      }
       const retries = entry.retries + 1;
       await db.syncQueue.update(entry.id, {
         status: retries >= 3 ? "failed" : "pending",
@@ -1399,10 +1368,11 @@ async function runSyncQueue(): Promise<{
   }
 
   if (processed > 0 && typeof window !== "undefined") {
-    try { localStorage.setItem("mediflow_last_sync", new Date().toISOString()); } catch { /* ignore */ }
+    try { localStorage.setItem(`mediflow_last_sync:${encodeURIComponent(scope)}`, new Date().toISOString()); } catch { /* ignore */ }
   }
+  if (!isIdentityCurrent(scope, runGeneration)) return { processed, failed, pending: 0 };
   const remaining = await db.syncQueue.where("status").equals("pending").toArray();
-  const remainingScoped = remaining.filter((e) => ownedByCurrentOrg(e)).length;
+  const remainingScoped = remaining.filter(ownedByCurrentIdentity).length;
   return { processed, failed, pending: remainingScoped };
 }
 
@@ -1424,9 +1394,9 @@ export function processSyncQueue(): Promise<{ processed: number; failed: number;
 // Auto-sync when coming back online (foreground), on tab focus, and when the
 // service worker requests a Background Sync flush.
 export async function scheduleBackgroundSync(): Promise<boolean> {
-  if (typeof window === "undefined") return false;
+  if (typeof window === "undefined" || getActiveIdentityMode() !== "verified") return false;
   try {
-    const pending = await db.syncQueue.where("status").equals("pending").count();
+    const pending = await countCurrentSyncQueue(undefined, ["pending"]);
     if (!pending) return false;
     return await requestBackgroundSync();
   } catch {
@@ -1439,6 +1409,7 @@ export function setupAutoSync(onUpdate?: (result: { processed: number; failed: n
   let running = false;
   const handler = async () => {
     if (running) return;
+    if (!getSyncOwner() || getActiveIdentityMode() !== "verified") return;
     void scheduleBackgroundSync();
     if (!navigator.onLine || !isServerReachable()) return;
     running = true;

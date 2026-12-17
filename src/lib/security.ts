@@ -6,7 +6,8 @@
 const DEFAULT_ORIGINS = [
   "http://localhost:3000",
   "http://localhost:3333",
-  "https://mediflow.vercel.app",
+  "https://mediflowiq.online",
+  "https://www.mediflowiq.online",
 ];
 
 function getAllowedOrigins(): string[] {
@@ -47,6 +48,12 @@ export function corsPreflightResponse(origin: string | null): Response {
 export function sanitizeError(raw: string): string {
   const safePatterns = [
     "Unauthenticated",
+    "Missing organization",
+    "Invalid supplier",
+    "Invalid branch",
+    "Invalid product",
+    "Supplier is inactive",
+    "Branch is inactive",
     "Profile not found",
     "No organization",
     "Account deactivated",
@@ -62,6 +69,8 @@ export function sanitizeError(raw: string): string {
     "Payment total",
     "Discount",
     "Product inactive",
+    "Supplier is inactive",
+    "Branch is inactive",
     "cancel and resubmit",
     "Bill is not awaiting payment",
     "Bill not found",

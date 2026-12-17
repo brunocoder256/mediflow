@@ -22,11 +22,7 @@ const DAY = 24 * 60 * 60;
 
 const runtimeCaching: RuntimeCaching[] = [
   {
-    matcher: ({ url, sameOrigin }) => sameOrigin && url.pathname === "/api/health",
-    handler: new NetworkOnly(),
-  },
-  {
-    matcher: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith("/api/auth/"),
+    matcher: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith("/api/"),
     handler: new NetworkOnly(),
   },
   {
@@ -34,20 +30,42 @@ const runtimeCaching: RuntimeCaching[] = [
     handler: new NetworkOnly(),
   },
   {
+    // RSC payloads may contain authenticated server-rendered data. Never reuse
+    // them across account transitions; offline reads come from account-scoped
+    // application caches after identity is established.
     matcher: ({ request, sameOrigin, url }) =>
-      sameOrigin && request.mode === "navigate" && !url.pathname.startsWith("/api/") && !url.pathname.startsWith("/auth/signup"),
+      sameOrigin &&
+      request.method === "GET" &&
+      (request.headers.get("RSC") === "1" ||
+        request.headers.get("Next-Router-Prefetch") === "1" ||
+        url.searchParams.has("_rsc")),
+    handler: new NetworkOnly(),
+  },
+  {
+    matcher: ({ request, sameOrigin, url }) => {
+      if (!sameOrigin || request.mode !== "navigate") return false;
+      const path = url.pathname;
+      const publicPaths = [
+        "/", "/auth/", "/features", "/pricing", "/about", "/contact",
+        "/demo", "/terms", "/privacy", "/docs", "/offline.html",
+      ];
+      const isPublic = path === "/" || publicPaths.slice(1).some((publicPath) =>
+        publicPath.endsWith("/") ? path.startsWith(publicPath) : path === publicPath || path.startsWith(`${publicPath}/`),
+      );
+      return !isPublic;
+    },
+    handler: new NetworkOnly(),
+  },
+  {
+    matcher: ({ request, sameOrigin, url }) =>
+      sameOrigin &&
+      request.mode === "navigate" &&
+      (url.pathname === "/" || url.pathname.startsWith("/auth/") ||
+        ["/features", "/pricing", "/about", "/contact", "/demo", "/terms", "/privacy", "/docs", "/offline.html"]
+          .some((path) => url.pathname === path || url.pathname.startsWith(`${path}/`))),
     handler: new StaleWhileRevalidate({
       cacheName: "mediflow-pages",
       plugins: [new ExpirationPlugin({ maxEntries: 64, maxAgeSeconds: 30 * DAY })],
-    }),
-  },
-  {
-    matcher: ({ request, url, sameOrigin }) =>
-      sameOrigin && request.method === "GET" && url.pathname.startsWith("/api/"),
-    handler: new NetworkFirst({
-      cacheName: "mediflow-api",
-      networkTimeoutSeconds: 8,
-      plugins: [new ExpirationPlugin({ maxEntries: 128, maxAgeSeconds: 7 * DAY })],
     }),
   },
   {
@@ -69,17 +87,27 @@ const runtimeCaching: RuntimeCaching[] = [
 
 const serwist = new Serwist({
   precacheEntries: self.__SW_MANIFEST,
-  skipWaiting: false,
+  precacheOptions: {
+    // Allow the precached login shell to answer offline navigations that carry
+    // a post-login redirect target (e.g. /auth/login?redirect=/pos).
+    ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, /^redirect$/],
+  },
+  // Activate new service workers immediately so a stale worker (for example one
+  // deployed before push support existed) can never swallow push events.
+  skipWaiting: true,
   clientsClaim: true,
   navigationPreload: true,
   runtimeCaching,
+  // Navigations are normally answered from the mediflow-pages cache by the
+  // StaleWhileRevalidate route above. When a page was never cached, serving this
+  // precached shell avoids the browser's raw "This site can't be reached"
+  // ERR_FAILED screen and keeps the user inside MediFlow IQ.
   fallbacks: {
     entries: [
       {
         url: "/offline.html",
-        matcher({ request }) {
-          return request.destination === "document";
-        },
+        matcher: ({ request }) =>
+          request.mode === "navigate" || request.destination === "document",
       },
     ],
   },
@@ -118,15 +146,17 @@ self.addEventListener("push", (event) => {
     }
   }
   const url = message.url ?? "/dashboard";
-  event.waitUntil(
-    self.registration.showNotification(message.title ?? "MediFlow IQ", {
-      body: message.body ?? "You have a new alert.",
-      icon: "/icon-192.png",
-      badge: "/icon-32.png",
-      tag: `mediflow-${message.type ?? "alert"}`,
-      data: { url },
-    }),
-  );
+  const options: NotificationOptions & { renotify?: boolean } = {
+    body: message.body ?? "You have a new alert.",
+    icon: "/icon-192.png",
+    badge: "/icon-32.png",
+    // Reuse one notification per alert type, but always re-alert when a new
+    // one replaces it instead of silently updating in the background.
+    tag: `mediflow-${message.type ?? "alert"}`,
+    renotify: true,
+    data: { url },
+  };
+  event.waitUntil(self.registration.showNotification(message.title ?? "MediFlow IQ", options));
 });
 
 self.addEventListener("notificationclick", (event) => {

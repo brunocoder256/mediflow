@@ -50,7 +50,7 @@ export interface SyncQueueEntry {
   error?: string | null;
   last_attempt_at?: string | null;
   // Owning tenant/user, stamped automatically by the syncQueue "creating" hook.
-  // Null on entries queued before multi-account scoping (claimed on next drain).
+  // Null on legacy entries whose account cannot be proven; they remain quarantined.
   organization_id?: string | null;
   user_id?: string | null;
 }
@@ -463,8 +463,8 @@ class MediFlowDB extends Dexie {
       cachedUsers: "id, organization_id, branch_id",
       cachedRoles: "id, organization_id",
     }).upgrade(async (tx) => {
-      // Existing queued rows have no owner. Leave organization_id/user_id null;
-      // the next drain claims them for the organization that is signed in then.
+      // Existing queued rows have no owner. Preserve them unchanged for recovery;
+      // only entries with explicit user and organization ownership are replayable.
     });
 
     this.version(12).stores({
@@ -481,20 +481,11 @@ export const db = new MediFlowDB();
 // stamping always happens.
 if (typeof window !== "undefined") {
   db.syncQueue.hook("creating", (_primKey, obj) => {
-    try {
-      const entry = obj as SyncQueueEntry;
-      if (entry.organization_id == null || entry.user_id == null) {
-        const owner = getSyncOwner();
-        if (entry.organization_id == null && owner.organization_id) {
-          entry.organization_id = owner.organization_id;
-        }
-        if (entry.user_id == null && owner.user_id) {
-          entry.user_id = owner.user_id;
-        }
-      }
-    } catch {
-      // never block a queued write on identity resolution
-    }
+    const owner = getSyncOwner();
+    if (!owner) throw new Error("Cannot queue offline work before account identity is established.");
+    const entry = obj as SyncQueueEntry;
+    entry.organization_id = owner.organization_id;
+    entry.user_id = owner.user_id;
   });
 
   // Whenever a new write is queued, ask the service worker to schedule a

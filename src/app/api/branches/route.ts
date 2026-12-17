@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { sanitizeError } from '@/lib/security';
 import { getSB } from '@/lib/services/supabase';
 import { hasPermission } from '@/lib/auth';
+import { planName } from '@/lib/plans';
 
 export async function GET(req: Request) {
   try {
@@ -28,6 +29,18 @@ export async function POST(req: Request) {
     if (!prof) return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
     const canManage = await hasPermission(sb, prof.id, prof.organization_id, 'settings.manage_branches');
     if (!canManage) return NextResponse.json({ error: 'Forbidden: manage_branches permission required' }, { status: 403 });
+
+    const { count } = await sb.from('branches').select('id', { count: 'exact', head: true }).eq('organization_id', prof.organization_id);
+    if ((count ?? 0) >= 1) {
+      const { data: org } = await sb.from('organizations').select('plan_tier').eq('id', prof.organization_id).single();
+      const planTier = String(org?.plan_tier ?? 'starter');
+      if (planTier !== 'enterprise') {
+        return NextResponse.json({
+          error: `Multiple branches are available on the Enterprise plan. Your ${planName(planTier)} plan includes one main branch. Upgrade to Enterprise to add more branches.`,
+        }, { status: 403 });
+      }
+    }
+
     const { name, code, phone, address } = body;
     if (!name) return NextResponse.json({ error: 'Branch name required' }, { status: 400 });
     const { data, error } = await sb.from('branches').insert({ organization_id: prof.organization_id, name, code: code ?? null, phone: phone ?? null, address: address ?? null, is_active: body.isActive ?? true }).select().single();

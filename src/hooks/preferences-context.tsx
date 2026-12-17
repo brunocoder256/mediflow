@@ -19,6 +19,13 @@ import {
 } from "@/lib/preferences";
 import { createTranslator, type Translator } from "@/lib/i18n/translate";
 import {
+  fetchForSession,
+  getActiveIdentity,
+  getIdentityScope,
+  getSessionGeneration,
+  isIdentityCurrent,
+} from "@/lib/offline/identity";
+import {
   formatCurrency as fmtCurrency,
   formatDate as fmtDate,
   formatDateTime as fmtDateTime,
@@ -85,8 +92,10 @@ function mergeServerPreferences(server: UserPreferences, local: UserPreferences)
 }
 
 export function PreferencesProvider({ children }: { children: React.ReactNode }) {
+  const identity = getActiveIdentity();
+  const identityScope = getIdentityScope(identity);
   const [preferences, setPreferences] = React.useState<UserPreferences>(
-    () => readPreferences() ?? DEFAULT_PREFERENCES,
+    () => readPreferences(identityScope) ?? DEFAULT_PREFERENCES,
   );
   const [org, setOrg] = React.useState<OrgState>({ countryCode: null });
   const [loading, setLoading] = React.useState(true);
@@ -94,10 +103,17 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
   prefsRef.current = preferences;
 
   const refresh = React.useCallback(async () => {
+    if (!identity || !identityScope) return;
+    const generation = getSessionGeneration();
     try {
-      const res = await fetch("/api/me");
+      const res = await fetchForSession("/api/me", { cache: "no-store" }, generation);
       if (!res.ok) return;
       const me = await res.json();
+      if (
+        me?.auth_user_id !== identity.auth_user_id ||
+        me?.organization_id !== identity.organization_id ||
+        !isIdentityCurrent(identityScope, generation)
+      ) return;
 
       const serverPrefs = normalizePreferences(
         me?.preferences ?? {
@@ -109,7 +125,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       );
       const merged = mergeServerPreferences(serverPrefs, prefsRef.current);
       setPreferences(merged);
-      writePreferences(merged);
+      writePreferences(merged, identityScope);
 
       setOrg({
         countryCode: normalizeCountryCode(me?.country_code),
@@ -120,7 +136,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
     } catch {
       /* non-blocking — keep cached values */
     }
-  }, []);
+  }, [identity, identityScope]);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -134,11 +150,13 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
 
   const updatePreferences = React.useCallback(
     async (patch: Partial<UserPreferences>): Promise<boolean> => {
+      if (!identity || !identityScope) return false;
+      const generation = getSessionGeneration();
       const next = normalizePreferences({ ...prefsRef.current, ...patch });
       setPreferences(next);
-      writePreferences(next);
+      writePreferences(next, identityScope);
       try {
-        const res = await fetch("/api/preferences", {
+        const res = await fetchForSession("/api/preferences", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -147,13 +165,14 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
             date_format: next.date_format,
             number_format: next.number_format,
           }),
-        });
+        }, generation);
+        if (!isIdentityCurrent(identityScope, generation)) return false;
         return res.ok;
       } catch {
         return false;
       }
     },
-    [],
+    [identity, identityScope],
   );
 
   const effective = React.useMemo(

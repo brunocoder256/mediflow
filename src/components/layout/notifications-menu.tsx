@@ -5,6 +5,7 @@
 // the user mark items (or everything) as read. On desktop it shows a dropdown
 // popover; on small screens it opens a bottom sheet that fits the phone.
 import * as React from "react";
+import { useRouter } from "next/navigation";
 import { Bell, CheckCheck, Inbox } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +31,7 @@ interface NotificationItem {
   message: string;
   is_read: boolean;
   created_at: string;
+  link_url?: string | null;
 }
 
 function relativeTime(iso: string): string {
@@ -45,6 +47,7 @@ function relativeTime(iso: string): string {
 }
 
 const TYPE_COLORS: Record<string, string> = {
+  sale_created: "bg-emerald-500",
   low_stock: "bg-amber-500",
   expiry: "bg-orange-500",
   expired: "bg-red-500",
@@ -56,7 +59,7 @@ function NotificationRows({
   onSelect,
 }: {
   items: NotificationItem[];
-  onSelect: (id: string) => void;
+  onSelect: (id: string, linkUrl?: string | null) => void;
 }) {
   if (items.length === 0) {
     return (
@@ -73,9 +76,7 @@ function NotificationRows({
           role="listitem"
           key={n.id}
           className={`flex cursor-pointer items-start gap-2.5 px-3 py-2.5 w-full whitespace-normal transition-colors hover:bg-accent hover:text-accent-foreground ${n.is_read ? "" : "bg-[var(--primary)]/5"}`}
-          onClick={() => {
-            if (!n.is_read) onSelect(n.id);
-          }}
+          onClick={() => onSelect(n.id, n.link_url)}
         >
           <span
             className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${
@@ -94,6 +95,7 @@ function NotificationRows({
 }
 
 export function NotificationsMenu() {
+  const router = useRouter();
   const [items, setItems] = React.useState<NotificationItem[]>([]);
   const [unread, setUnread] = React.useState(0);
   const isDesktop = useMediaQuery("(min-width: 640px)");
@@ -127,6 +129,14 @@ export function NotificationsMenu() {
       });
       if (r.ok) apply(await r.json());
     } catch { /* offline */ }
+  };
+
+  const onSelect = (id: string, linkUrl?: string | null) => {
+    if (!items.find((n) => n.id === id)?.is_read) void patch({ id });
+    if (linkUrl?.startsWith("/")) {
+      setSheetOpen(false);
+      router.push(linkUrl);
+    }
   };
 
   const bell = (
@@ -164,7 +174,7 @@ export function NotificationsMenu() {
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
           <div className="h-[min(360px,50dvh)] overflow-y-auto overscroll-contain touch-pan-y">
-            <NotificationRows items={items} onSelect={(id) => void patch({ id })} />
+            <NotificationRows items={items} onSelect={onSelect} />
           </div>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -207,7 +217,7 @@ export function NotificationsMenu() {
             )}
           </SheetHeader>
           <div className="h-[min(60dvh,480px)] overflow-y-auto overscroll-contain touch-pan-y px-1 mt-2">
-            <NotificationRows items={items} onSelect={(id) => void patch({ id })} />
+            <NotificationRows items={items} onSelect={onSelect} />
           </div>
         </SheetContent>
       </Sheet>

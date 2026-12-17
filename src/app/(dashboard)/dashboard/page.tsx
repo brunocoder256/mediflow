@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -28,11 +30,17 @@ import {
   RefreshCw,
   Banknote,
 } from "lucide-react";
-import { createBrowserClient } from "@/lib/supabase/client";
 import { usePendingSales, useMediflowSynced } from "@/lib/offline/pending-overlay";
 import { cachedFetch } from "@/lib/offline/cached-fetch";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { cacheGate, readCachedGate, type TrialGate } from "@/lib/trial-utils";
+import {
+  fetchForSession,
+  getActiveIdentity,
+  getIdentityScope,
+  getSessionGeneration,
+  isIdentityCurrent,
+} from "@/lib/offline/identity";
 import {
   Area,
   AreaChart,
@@ -69,6 +77,9 @@ function safeSlice(arr: any, n: number): any[] {
 }
 
 export default function DashboardPage() {
+  const identity = getActiveIdentity();
+  const identityScope = getIdentityScope(identity);
+  const router = useRouter();
   const [loading, setLoading] = React.useState(true);
   const [greeting, setGreeting] = React.useState("Hello");
   const [userName, setUserName] = React.useState("");
@@ -77,42 +88,69 @@ export default function DashboardPage() {
   const [err, setErr] = React.useState<string | null>(null);
   const [viewingCached, setViewingCached] = React.useState(false);
   const [mounted, setMounted] = React.useState(false);
-  const [gate, setGate] = React.useState<TrialGate | null>(() => readCachedGate());
+  const [gate, setGate] = React.useState<TrialGate | null>(() => readCachedGate(identityScope));
   const pendingSales = usePendingSales();
   const { isOnline } = useOnlineStatus();
 
-  const load = React.useCallback(async () => {
-    setLoading(true);
+  const load = React.useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setLoading(true);
     setErr(null);
     const offlineNow = typeof navigator !== "undefined" && !navigator.onLine;
-    setViewingCached(offlineNow);
     try {
-      // cachedFetch keeps the dashboard authoritative online and replays the
-      // last-good snapshot (IndexedDB) offline so the page never blanks out.
-      const d = await cachedFetch<any>("/api/dashboard");
-      if (d && !d.error) setData(d);
-      else if (d?.error) throw new Error(String(d.error));
+      // Online: prefer fresh network so a new day's figures replace yesterday's cache.
+      // Offline: fall back to the last account-scoped snapshot.
+      const d = await cachedFetch<any>("/api/dashboard", undefined, offlineNow
+        ? { staleWhileRevalidateMs: 0 }
+        : { forceNetwork: true, staleWhileRevalidateMs: 0 });
+      if (d && !d.error) {
+        setData(d);
+        setViewingCached(offlineNow);
+      } else if (d?.error) {
+        throw new Error(String(d.error));
+      }
     } catch (e: any) {
-      setViewingCached(true);
-      if (offlineNow) setErr("Offline — no cached dashboard yet. Open the dashboard once while online and it becomes available offline.");
-      else setErr(e?.message ?? "Couldn't load dashboard data.");
+      if (offlineNow) {
+        setViewingCached(true);
+        setErr("Offline — no cached dashboard yet. Open the dashboard once while online and it becomes available offline.");
+      } else {
+        // Network failed: try showing last cached snapshot instead of stale/yesterday confusion.
+        try {
+          const cached = await cachedFetch<any>("/api/dashboard");
+          if (cached && !cached.error) {
+            setData(cached);
+            setViewingCached(true);
+            setErr(null);
+          } else {
+            setErr(e?.message ?? "Couldn't load dashboard data.");
+          }
+        } catch {
+          setErr(e?.message ?? "Couldn't load dashboard data.");
+        }
+      }
     } finally {
-      setLoading(false);
+      if (!opts?.silent) setLoading(false);
     }
   }, []);
 
   const loadGate = React.useCallback(async () => {
+    if (!identity || !identityScope) return;
+    const generation = getSessionGeneration();
     try {
-      const res = await fetch("/api/trial", { cache: "no-store" });
+      const res = await fetchForSession("/api/trial", { cache: "no-store" }, generation);
       if (!res.ok) return;
       const data = await res.json();
-      if (data && !data.error) {
+      if (
+        data &&
+        !data.error &&
+        data.organization_id === identity.organization_id &&
+        isIdentityCurrent(identityScope, generation)
+      ) {
         setGate(data);
-        cacheGate(data);
+        cacheGate(data, identityScope);
       }
     } catch {
     }
-  }, []);
+  }, [identity, identityScope]);
 
   React.useEffect(() => {
     void loadGate();
@@ -127,16 +165,26 @@ export default function DashboardPage() {
     setGreeting(g);
     setTodayLabel(new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }));
 
-    const supabase = createBrowserClient();
-    supabase.auth.getUser().then(({ data: u }) => {
-      if (u.user) setUserName(u.user.user_metadata?.full_name?.split(" ")[0] ?? u.user.email?.split("@")[0] ?? "");
-    }).catch(() => { /* offline / unauthenticated — greeting just omits the name */ });
-  }, []);
+    setUserName(identity?.full_name?.split(" ")[0] ?? identity?.email?.split("@")[0] ?? "");
+  }, [identity?.full_name, identity?.email, identityScope]);
 
-  React.useEffect(() => { load(); }, [load]);
+  React.useEffect(() => { void load(); }, [load]);
 
   // Re-pull real figures once queued offline work finishes syncing.
-  useMediflowSynced(() => { load(); });
+  useMediflowSynced(() => { void load({ silent: true }); });
+
+  // Refresh when coming back online or when the tab becomes active (covers "opened in morning
+  // and still showing yesterday" without a hard refresh).
+  React.useEffect(() => {
+    const refresh = () => { if (navigator.onLine) void load({ silent: true }); };
+    window.addEventListener("online", refresh);
+    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("online", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [load]);
 
   // Overlay unsynced offline sales (from IndexedDB) on the server "today" figures
   // so a user working offline still sees today's true sales even before sync.
@@ -172,7 +220,7 @@ export default function DashboardPage() {
     return { trend: ((cur ?? 0) >= prev ? "up" : "down") as "up" | "down", trendValue: `${pct}% vs yesterday` };
   };
 
-  const go = (path: string) => window.location.assign(path);
+  const go = (path: string) => router.push(path);
 
   const salesTrend = merged ? trendOf(merged.todaySales, merged.todaySalesLast) : { trend: "neutral" as const, trendValue: "" };
   const txTrend = merged ? trendOf(merged.todayCount, merged.todayCountLast) : { trend: "neutral" as const, trendValue: "" };
@@ -189,7 +237,7 @@ export default function DashboardPage() {
         { title: "Expenses", value: fmt(merged.expenses), icon: DollarSign, description: "Today", onClick: () => go("/expenses"), ...expTrend },
         { title: "Low Stock", value: String(merged.lowStock ?? 0), icon: AlertTriangle, description: "Items below minimum", accent: "text-amber-500", onClick: () => go("/inventory") },
         { title: "Expiring Soon", value: String(merged.expiringSoon ?? 0), icon: Clock, description: "Within 30 days", accent: "text-orange-500", onClick: () => go("/inventory") },
-        { title: "Expired Items", value: String(merged.expired ?? 0), icon: XCircle, description: "Need removal", accent: "text-red-500", onClick: () => go("/inventory") },
+        { title: "Expired Items", value: String(merged.expired ?? 0), icon: XCircle, description: "Ready for review", accent: "text-amber-500", onClick: () => go("/inventory") },
       ]
     : [];
 
@@ -282,7 +330,7 @@ export default function DashboardPage() {
             <Button size="sm" variant="outline" onClick={() => go("/purchases")}><Truck className="h-4 w-4 mr-1" /> Purchases</Button>
             <Button size="sm" variant="outline" onClick={() => go("/products")}><PlusCircle className="h-4 w-4 mr-1" /> Add Product</Button>
             <Button size="sm" variant="outline" onClick={() => go("/reports")}><BarChart3 className="h-4 w-4 mr-1" /> Reports</Button>
-            <Button size="sm" variant="ghost" onClick={load} title="Refresh dashboard"><RefreshCw className="h-4 w-4" /></Button>
+            <Button size="sm" variant="ghost" onClick={() => void load()} title="Refresh dashboard"><RefreshCw className="h-4 w-4" /></Button>
           </>
         )}
       </PageHeader>
@@ -300,7 +348,7 @@ export default function DashboardPage() {
 
       {err && (
         <Card><CardContent className="p-4 text-sm text-destructive flex items-center gap-2"><AlertTriangle className="h-4 w-4" />{err}
-          <Button variant="outline" size="sm" className="ml-auto" onClick={load}>Retry</Button>
+          <Button variant="outline" size="sm" className="ml-auto" onClick={() => void load()}>Retry</Button>
         </CardContent></Card>
       )}
 
@@ -321,7 +369,7 @@ export default function DashboardPage() {
               <Card className="md:col-span-2 lg:col-span-4">
                 <CardContent className="p-8 text-center text-sm text-muted-foreground">
                   No dashboard data available{!isOnline ? " — reconnect and refresh" : ""}.
-                  <div className="mt-3"><Button size="sm" variant="outline" onClick={load}>Retry</Button></div>
+                  <div className="mt-3"><Button size="sm" variant="outline" onClick={() => void load()}>Retry</Button></div>
                 </CardContent>
               </Card>
             )}
@@ -355,7 +403,7 @@ export default function DashboardPage() {
             <Truck className="h-4 w-4 text-primary" />
             <div className="text-sm">
               <span className="text-muted-foreground">Pending purchases: </span>
-              <a href="/purchases" className="font-medium underline underline-offset-2">{merged.pendingPurchases ?? 0}</a>
+              <Link href="/purchases" className="font-medium underline underline-offset-2">{merged.pendingPurchases ?? 0}</Link>
             </div>
           </Card>
           <Card className="flex items-center gap-3 p-4 cursor-pointer hover:shadow-md transition-shadow" onClick={() => go("/cash")}>

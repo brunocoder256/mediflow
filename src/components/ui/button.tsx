@@ -2,6 +2,7 @@ import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Tooltip } from "@/components/ui/tooltip";
 
 const buttonVariants = cva(
   "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 active:scale-[0.98]",
@@ -42,16 +43,20 @@ export interface ButtonProps
   asChild?: boolean;
   loading?: boolean;
   loadingLabel?: string;
+  tooltip?: React.ReactNode;
+  tooltipSide?: "top" | "bottom";
 }
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, loading = false, loadingLabel, children, disabled, ...props }, ref) => {
-    return (
+  ({ className, variant, size, loading = false, loadingLabel, children, disabled, tooltip, tooltipSide, title, ...props }, ref) => {
+    const tip = tooltip ?? title;
+    const btn = (
       <button
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
         disabled={disabled || loading}
         aria-busy={loading || undefined}
+        title={tip ? undefined : title}
         {...props}
       >
         {loading ? (
@@ -64,6 +69,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         )}
       </button>
     );
+    return tip ? <Tooltip content={tip} side={tooltipSide}>{btn}</Tooltip> : btn;
   },
 );
 Button.displayName = "Button";

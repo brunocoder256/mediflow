@@ -4,6 +4,7 @@
 // online `fetchProducts` refresh has: reduce the in-memory stock plus every cached
 // `/api/inventory` / `/api/products` snapshot stored in the offline read-cache.
 import { db, type DataCacheEntry } from "./db";
+import { isCacheScopeCurrent } from "./cached-fetch";
 
 export type OfflineSaleLine = { product_id: string; quantity: number };
 
@@ -160,7 +161,7 @@ export async function applyOfflineSaleStockAdjustment(
   if (!items?.length || !branchId) return;
   let entries: DataCacheEntry[];
   try {
-    entries = await db.dataCache.toArray();
+    entries = (await db.dataCache.toArray()).filter((entry) => isCacheScopeCurrent(entry.scope));
   } catch {
     return;
   }

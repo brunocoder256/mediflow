@@ -1,7 +1,14 @@
 "use client";
 
 import { db, type DataCacheEntry } from "./db";
-import { getSyncOrgId } from "./identity";
+import {
+  fetchForSession,
+  getActiveIdentityMode,
+  getIdentityScope,
+  getSessionGeneration,
+  isIdentityCurrent,
+  type SessionIdentity,
+} from "./identity";
 import { isServerReachable } from "./connectivity";
 
 const KNOWN_GET_METHOD = "GET";
@@ -12,30 +19,28 @@ export interface CachedFetchOptions {
   staleWhileRevalidateMs?: number;
 }
 
-function normalizeUrl(input: string): string {
-  return input;
+function currentSession(): { scope: string; generation: number } {
+  const scope = getIdentityScope();
+  if (!scope) throw new Error("Cannot access private cached data before account identity is established.");
+  return { scope, generation: getSessionGeneration() };
 }
 
-function getCacheScope(): string {
-  return getSyncOrgId() ?? "anonymous";
+export function isCacheScopeCurrent(scope: string | null | undefined): boolean {
+  return !!scope && scope === getIdentityScope();
 }
 
-function isCurrentScope(entry: DataCacheEntry): boolean {
-  return entry.scope == null || entry.scope === getCacheScope();
-}
-
-async function readCache<T>(url: string): Promise<T | undefined> {
+async function readCache<T>(url: string, scope: string, generation: number): Promise<T | undefined> {
   try {
-    const scope = getCacheScope();
-    const exact = await db.dataCache.where("url").equals(url).first();
-    if (exact && (exact.scope == null || exact.scope === scope)) {
-      return exact.payload as T;
-    }
+    const exactRows = await db.dataCache.where("url").equals(url).toArray();
+    const exact = exactRows.find((entry) => entry.scope === scope);
+    if (!isIdentityCurrent(scope, generation)) return undefined;
+    if (exact) return exact.payload as T;
 
     const prefix = url.split("?")[0];
     const candidates = await db.dataCache.where("url").startsWith(prefix).toArray();
+    if (!isIdentityCurrent(scope, generation)) return undefined;
     const match = candidates
-      .filter((entry) => (entry.scope == null || entry.scope === scope) && entry.payload !== undefined)
+      .filter((entry) => entry.scope === scope && entry.payload !== undefined)
       .sort((a, b) => new Date(b.cached_at).getTime() - new Date(a.cached_at).getTime())[0];
     return match ? (match.payload as T) : undefined;
   } catch {
@@ -43,24 +48,33 @@ async function readCache<T>(url: string): Promise<T | undefined> {
   }
 }
 
-async function writeCache(url: string, payload: unknown): Promise<void> {
-  try {
-    const scope = getCacheScope();
-    const rows = await db.dataCache.where("url").equals(url).toArray();
-    const existing = rows.find((row) => row.scope == null || row.scope === scope);
-    const entry: DataCacheEntry = {
-      id: existing?.id ?? crypto.randomUUID(),
-      url,
-      payload,
-      cached_at: new Date().toISOString(),
-      scope,
-    };
-    await db.dataCache.put(entry);
-  } catch {
-  }
+async function writeCache(
+  url: string,
+  payload: unknown,
+  scope: string,
+  generation: number,
+): Promise<void> {
+  if (!isIdentityCurrent(scope, generation)) return;
+  const rows = await db.dataCache.where("url").equals(url).toArray();
+  if (!isIdentityCurrent(scope, generation)) return;
+  const existing = rows.find((row) => row.scope === scope);
+  const entry: DataCacheEntry = {
+    id: existing?.id ?? crypto.randomUUID(),
+    url,
+    payload,
+    cached_at: new Date().toISOString(),
+    scope,
+  };
+  await db.dataCache.put(entry);
 }
 
-async function raceWithStale<T>(network: Promise<T>, cached: T, delayMs: number): Promise<T> {
+async function raceWithStale<T>(
+  network: Promise<T>,
+  cached: T,
+  delayMs: number,
+  scope: string,
+  generation: number,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const fresh = network.then(
     (value) => ({ source: "network" as const, value }),
@@ -72,7 +86,7 @@ async function raceWithStale<T>(network: Promise<T>, cached: T, delayMs: number)
 
   const result = await Promise.race([fresh, stale]);
   if (timer) clearTimeout(timer);
-
+  if (!isIdentityCurrent(scope, generation)) throw new Error("Account changed while loading private data.");
   if (result.source === "stale") {
     void fresh.catch(() => {});
     return result.value;
@@ -86,52 +100,89 @@ export async function cachedFetch<T = unknown>(
   init?: RequestInit,
   options: CachedFetchOptions = {},
 ): Promise<T> {
-  const url = normalizeUrl(input);
+  const url = input;
+  const { scope, generation } = currentSession();
   const isGet = !init || (init.method ?? KNOWN_GET_METHOD).toUpperCase() === KNOWN_GET_METHOD;
+  const offlineIdentity = getActiveIdentityMode() === "offline";
 
   if (!isGet) {
-    const response = await fetch(url, init);
+    if (offlineIdentity) throw new Error("A server-verified session is required before saving account data.");
+    const response = await fetchForSession(url, init, generation);
     if (!response.ok) throw new Error(`Request failed: ${response.status}`);
-    return (await response.json()) as T;
+    const data = await response.json() as T;
+    if (!isIdentityCurrent(scope, generation)) throw new Error("Account changed while saving private data.");
+    return data;
   }
 
-  const cached = await readCache<T>(url);
+  const cached = await readCache<T>(url, scope, generation);
+  if (!isIdentityCurrent(scope, generation)) throw new Error("Account changed while loading private data.");
+  if (offlineIdentity) {
+    if (cached !== undefined) return cached;
+    throw new Error("Offline account-scoped cached copy is not available.");
+  }
   if (!isServerReachable()) {
     if (cached !== undefined) return cached;
-    throw new Error("Offline and no cached copy available");
+    throw new Error("Offline and no account-scoped cached copy is available.");
   }
 
   const network = (async () => {
-    const response = await fetch(url, init);
+    const response = await fetchForSession(url, { ...init, cache: "no-store" }, generation);
     if (!response.ok) throw new Error(`Request failed: ${response.status}`);
-    const data = (await response.json()) as T;
-    await writeCache(url, data);
+    const data = await response.json() as T;
+    if (!isIdentityCurrent(scope, generation)) throw new Error("Account changed while loading private data.");
+    await writeCache(url, data, scope, generation);
     return data;
   })();
 
   try {
     if (cached !== undefined && !options.forceNetwork) {
       const delay = options.staleWhileRevalidateMs ?? STALE_WHILE_REVALIDATE_MS;
-      if (delay > 0) return await raceWithStale(network, cached, delay);
+      if (delay > 0) return await raceWithStale(network, cached, delay, scope, generation);
     }
     return await network;
   } catch (error) {
+    if (!isIdentityCurrent(scope, generation)) throw new Error("Account changed while loading private data.");
     if (cached !== undefined) return cached;
     throw error;
   }
 }
 
 export async function readCached<T = unknown>(url: string): Promise<T | undefined> {
-  return readCache<T>(normalizeUrl(url));
+  const { scope, generation } = currentSession();
+  return readCache<T>(url, scope, generation);
 }
 
 export async function invalidateCache(urlPrefix: string): Promise<void> {
+  const { scope } = currentSession();
   try {
     const rows = await db.dataCache.toArray();
-    const toDelete = rows.filter(
-      (entry) => entry.url.startsWith(urlPrefix) && isCurrentScope(entry),
-    );
+    const toDelete = rows.filter((entry) => entry.url.startsWith(urlPrefix) && entry.scope === scope);
     await db.dataCache.bulkDelete(toDelete.map((entry) => entry.id));
   } catch {
+    // Cache invalidation is best-effort; the next fetch remains scope-checked.
   }
+}
+
+export async function filterRowsByCurrentOwner<T extends { operation_id?: string | null }>(
+  rows: T[],
+  identity?: SessionIdentity | null,
+): Promise<T[]> {
+  const owner = identity ?? undefined;
+  if (!owner || !getIdentityScope(owner)) return [];
+  const scope = getIdentityScope(owner);
+  const generation = getSessionGeneration();
+  const operationIds = [...new Set(rows.map((row) => row.operation_id).filter((id): id is string => !!id))];
+  if (!operationIds.length) return [];
+  const queueEntries = await db.syncQueue.where("operation_id").anyOf(operationIds).toArray();
+  if (!isIdentityCurrent(scope, generation)) return [];
+  const allowed = new Set(
+    queueEntries
+      .filter((entry) =>
+        entry.organization_id === owner.organization_id &&
+        entry.user_id === owner.user_id &&
+        (entry.status === "pending" || entry.status === "failed" || entry.status === "processing"),
+      )
+      .map((entry) => entry.operation_id),
+  );
+  return rows.filter((row) => !!row.operation_id && allowed.has(row.operation_id));
 }

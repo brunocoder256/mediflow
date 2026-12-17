@@ -172,12 +172,16 @@ See `supabase/migrations/` for the full schema.
 
 ## Deployment
 
-### Vercel
+### Cloudflare Workers
 
-1. Push to GitHub
-2. Import in [Vercel](https://vercel.com)
-3. Set environment variables
-4. Deploy
+Production runs on Cloudflare Workers via [OpenNext](https://opennext.js.org/cloudflare) at `https://mediflowiq.online`.
+
+1. `npx wrangler login`
+2. Set Worker secrets: `SUPABASE_SECRET_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET`
+3. `npm run deploy` (runs the OpenNext build, then uploads the Worker)
+4. The `*/5 * * * *` cron in `wrangler.jsonc` triggers push dispatch automatically
+
+Vercel is no longer used for production.
 
 ### Supabase
 

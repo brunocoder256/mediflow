@@ -187,8 +187,8 @@ export default function UsersPage() {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-center space-y-3">
         <Shield className="h-10 w-10 text-muted-foreground" />
-        <h1 className="text-xl font-semibold">Access denied</h1>
-        <p className="text-muted-foreground max-w-md">You do not have permission to view users. Ask an administrator for users.view access.</p>
+        <h1 className="text-xl font-semibold">This page isn&apos;t available for your role</h1>
+        <p className="text-muted-foreground max-w-md">You can keep using the rest of MediFlow IQ. Ask an administrator for users.view access if you need this page.</p>
       </div>
     );
   }
@@ -861,6 +861,8 @@ function UserDetail({
   const [defaultBranch, setDefaultBranch] = React.useState("");
   const [permissionCatalog, setPermissionCatalog] = React.useState<Array<{ id: string; code: string; name: string; description?: string | null }>>([]);
   const [permissionOverrides, setPermissionOverrides] = React.useState<Record<string, "grant" | "deny">>({});
+  const [profileForm, setProfileForm] = React.useState({ full_name: "", email: "", username: "", phone: "" });
+  const [editingProfile, setEditingProfile] = React.useState(false);
   const { toast } = useToast();
 
   const load = React.useCallback(async () => {
@@ -874,6 +876,13 @@ function UserDetail({
       setBranchIds(j.branch_ids ?? []);
       setDefaultBranch(j.default_branch_id ?? "");
       setPermissionOverrides(j.permission_overrides ?? {});
+      setProfileForm({
+        full_name: j.full_name ?? "",
+        email: j.email ?? "",
+        username: j.username ?? "",
+        phone: j.phone ?? "",
+      });
+      setEditingProfile(false);
     } catch (e: any) {
       toast({ title: "Error", description: e.message, variant: "error" });
     }
@@ -912,6 +921,29 @@ function UserDetail({
   const savePermissions = async () => {
     const ok = await onPatch(userId, {
       permission_overrides: Object.entries(permissionOverrides).map(([code, effect]) => ({ code, effect })),
+    });
+    if (ok) {
+      onRefresh();
+      load();
+    }
+  };
+
+  const saveProfile = async () => {
+    const fullName = profileForm.full_name.trim();
+    const email = profileForm.email.trim().toLowerCase();
+    if (fullName.length < 2) {
+      toast({ title: "Error", description: "Full name is required", variant: "error" });
+      return;
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      toast({ title: "Error", description: "Enter a valid email address", variant: "error" });
+      return;
+    }
+    const ok = await onPatch(userId, {
+      full_name: fullName,
+      email: email || null,
+      username: profileForm.username.trim() || null,
+      phone: profileForm.phone.trim() || null,
     });
     if (ok) {
       onRefresh();
@@ -963,32 +995,73 @@ function UserDetail({
         </TabsList>
 
         <TabsContent value="overview" className="space-y-3 text-sm pt-2">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <span className="text-muted-foreground">Email</span>
-              <div>{detail.email || "—"}</div>
-            </div>
-            <div>
-              <span className="text-muted-foreground">Phone</span>
-              <div>{detail.phone || "—"}</div>
-            </div>
-            <div>
-              <span className="text-muted-foreground">Role(s)</span>
-              <div>{detail.roles?.join(", ") || "None"}</div>
-            </div>
-            <div>
-              <span className="text-muted-foreground">Default branch</span>
-              <div>{branches.find((b) => b.id === detail.default_branch_id)?.name || "—"}</div>
-            </div>
-            <div>
-              <span className="text-muted-foreground">Last login</span>
-              <div>{detail.last_login_at ? new Date(detail.last_login_at).toLocaleString() : "Never"}</div>
-            </div>
-            <div>
-              <span className="text-muted-foreground">Created</span>
-              <div>{new Date(detail.created_at).toLocaleDateString()}</div>
-            </div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-muted-foreground">Personal details</div>
+            {!editingProfile ? (
+              <Button size="sm" variant="outline" onClick={() => setEditingProfile(true)}>Edit</Button>
+            ) : (
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" onClick={() => { setEditingProfile(false); setProfileForm({ full_name: detail.full_name ?? "", email: detail.email ?? "", username: detail.username ?? "", phone: detail.phone ?? "" }); }}>Cancel</Button>
+                <Button size="sm" loading={saving} loadingLabel="Saving..." onClick={saveProfile}>Save</Button>
+              </div>
+            )}
           </div>
+          {editingProfile ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1 sm:col-span-2">
+                <Label htmlFor="edit_full_name">Full name</Label>
+                <Input id="edit_full_name" value={profileForm.full_name} onChange={(e) => setProfileForm((p) => ({ ...p, full_name: e.target.value }))} />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="edit_email">Email</Label>
+                <Input id="edit_email" type="email" value={profileForm.email} onChange={(e) => setProfileForm((p) => ({ ...p, email: e.target.value }))} />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="edit_username">Username</Label>
+                <Input id="edit_username" value={profileForm.username} onChange={(e) => setProfileForm((p) => ({ ...p, username: e.target.value }))} />
+              </div>
+              <div className="space-y-1 sm:col-span-2">
+                <Label htmlFor="edit_phone">Phone</Label>
+                <Input id="edit_phone" value={profileForm.phone} onChange={(e) => setProfileForm((p) => ({ ...p, phone: e.target.value }))} />
+              </div>
+              <p className="text-xs text-muted-foreground sm:col-span-2">Changing email updates the account record; if the user signs in with a different email, update it carefully.</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <span className="text-muted-foreground">Full name</span>
+                <div>{detail.full_name || "—"}</div>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Email</span>
+                <div>{detail.email || "—"}</div>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Username</span>
+                <div>{detail.username || "—"}</div>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Phone</span>
+                <div>{detail.phone || "—"}</div>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Role(s)</span>
+                <div>{detail.roles?.join(", ") || "None"}</div>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Default branch</span>
+                <div>{branches.find((b) => b.id === detail.default_branch_id)?.name || "—"}</div>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Last login</span>
+                <div>{detail.last_login_at ? new Date(detail.last_login_at).toLocaleString() : "Never"}</div>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Created</span>
+                <div>{new Date(detail.created_at).toLocaleDateString()}</div>
+              </div>
+            </div>
+          )}
         </TabsContent>
 
         <TabsContent value="access" className="space-y-4 pt-2">

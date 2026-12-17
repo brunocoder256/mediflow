@@ -1,7 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { createBrowserClient } from "@/lib/supabase/client";
+import { useRouter } from "next/navigation";
+import {
+  fetchForSession,
+  getActiveIdentity,
+  getIdentityScope,
+  getSessionGeneration,
+  isIdentityCurrent,
+} from "@/lib/offline/identity";
 import { performLogout } from "@/lib/logout";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -13,7 +20,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { cacheGate, type TrialGate } from "@/lib/trial-utils";
+import { cacheGate, readCachedGate, type TrialGate } from "@/lib/trial-utils";
 import { ThemeToggle } from "./theme-toggle";
 import { NotificationsMenu } from "./notifications-menu";
 import { UpgradeMenu } from "./upgrade-menu";
@@ -31,7 +38,7 @@ import {
   AlertCircle,
   Wifi,
   WifiOff,
-  ChevronsUpDown,
+  Building2,
   LogOut,
   Search,
 } from "lucide-react";
@@ -44,14 +51,17 @@ interface TopbarProps {
 }
 
 export function Topbar({ onMenuClick, title, children, onOpenCommandPalette }: TopbarProps) {
+  const identity = getActiveIdentity();
+  const identityScope = getIdentityScope(identity);
+  const router = useRouter();
   const [user, setUser] = useState<{ name: string; email: string; avatar: string }>({
-    name: "User",
-    email: "",
-    avatar: "",
+    name: identity?.full_name || "User",
+    email: identity?.email || "",
+    avatar: identity?.avatar_url || "",
   });
   const { isOnline, wasOffline } = useOnlineStatus();
   const { branches, currentBranchId, defaultBranchId, setCurrentBranch } = useBranch();
-  const [gate, setGate] = useState<TrialGate | null>(null);
+  const [gate, setGate] = useState<TrialGate | null>(() => readCachedGate(identityScope));
   const { country, countryCode } = useRegion();
   const t = useT();
 
@@ -59,18 +69,25 @@ export function Topbar({ onMenuClick, title, children, onOpenCommandPalette }: T
   const planTier = gate?.plan_tier ?? "starter";
 
   const loadGate = useCallback(async () => {
+    if (!identity || !identityScope) return;
+    const generation = getSessionGeneration();
     try {
-      const res = await fetch("/api/trial", { cache: "no-store" });
+      const res = await fetchForSession("/api/trial", { cache: "no-store" }, generation);
       if (!res.ok) return;
       const data = await res.json();
-      if (data && !data.error) {
+      if (
+        data &&
+        !data.error &&
+        data.organization_id === identity.organization_id &&
+        isIdentityCurrent(identityScope, generation)
+      ) {
         setGate(data);
-        cacheGate(data);
+        cacheGate(data, identityScope);
       }
     } catch {
       return;
     }
-  }, []);
+  }, [identity, identityScope]);
 
   useEffect(() => {
     void loadGate();
@@ -87,17 +104,12 @@ export function Topbar({ onMenuClick, title, children, onOpenCommandPalette }: T
   };
 
   useEffect(() => {
-    const supabase = createBrowserClient();
-    supabase.auth.getUser().then(({ data }) => {
-      if (data.user) {
-        setUser({
-          name: data.user.user_metadata?.full_name || data.user.email?.split("@")[0] || "User",
-          email: data.user.email || "",
-          avatar: data.user.user_metadata?.avatar_url || "",
-        });
-      }
+    setUser({
+      name: identity?.full_name || identity?.email?.split("@")[0] || "User",
+      email: identity?.email || "",
+      avatar: identity?.avatar_url || "",
     });
-  }, []);
+  }, [identity?.full_name, identity?.email, identity?.avatar_url, identityScope]);
 
   return (
     <>
@@ -118,8 +130,8 @@ export function Topbar({ onMenuClick, title, children, onOpenCommandPalette }: T
         {children}
       </div>
 
-      <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
-        <div className="hidden sm:block">
+      <div className="ml-auto flex items-center gap-1 sm:gap-1.5">
+        <div className="hidden md:block">
           <UpgradeMenu
             planTier={planTier}
             gate={gate}
@@ -129,7 +141,7 @@ export function Topbar({ onMenuClick, title, children, onOpenCommandPalette }: T
 
         {countryCode && (
           <div
-            className="hidden sm:flex items-center gap-1.5 h-9 px-2.5 rounded-md border bg-card"
+            className="hidden md:flex items-center justify-center h-9 w-9 rounded-md border bg-card"
             title={country ? t("topbar.operatingCountry", { country }) : t("topbar.operatingCountryGeneric")}
             aria-label={country ? t("topbar.operatingCountry", { country }) : t("topbar.operatingCountryGeneric")}
           >
@@ -137,38 +149,33 @@ export function Topbar({ onMenuClick, title, children, onOpenCommandPalette }: T
               code={countryCode}
               className="h-4 w-6 rounded-[3px] shadow-sm ring-1 ring-black/10"
             />
-            <span className="text-xs font-medium text-muted-foreground">
-              {countryCode}
-            </span>
           </div>
         )}
 
         {onOpenCommandPalette && (
           <Button
-            variant="outline"
-            className="hidden h-9 items-center gap-2 lg:flex"
+            variant="ghost"
+            size="icon"
+            className="h-9 w-9"
             onClick={onOpenCommandPalette}
             title="Quick actions (Ctrl+K)"
+            aria-label="Quick actions"
           >
             <Search className="h-4 w-4" />
-            <span className="text-xs text-muted-foreground">Quick actions</span>
-            <kbd className="rounded border bg-muted px-1 text-[10px] text-muted-foreground">Ctrl K</kbd>
           </Button>
         )}
 
-        {/* Branch Selector — only authorized branches */}
+        {/* Branch Selector — icon-only, label on hover */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
-              variant="outline"
-              className="hidden sm:flex items-center gap-2 h-9"
-              title={t("topbar.switchBranch")}
+              variant="ghost"
+              size="icon"
+              className="h-9 w-9"
+              title={currentBranch ? `${t("topbar.branch")}: ${currentBranch.name}` : t("topbar.switchBranch")}
+              aria-label={currentBranch ? `${t("topbar.branch")}: ${currentBranch.name}` : t("topbar.switchBranch")}
             >
-              <span className="text-muted-foreground text-sm">{t("topbar.branch")}:</span>
-              <span className="font-medium text-sm">
-                {currentBranch ? currentBranch.name : defaultBranchId ? t("topbar.selectBranch") : "—"}
-              </span>
-              <ChevronsUpDown className="h-3.5 w-3.5 text-muted-foreground" />
+              <Building2 className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent className="w-56" align="start">
@@ -188,22 +195,22 @@ export function Topbar({ onMenuClick, title, children, onOpenCommandPalette }: T
           </DropdownMenuContent>
         </DropdownMenu>
 
-        {/* Online/Offline Status — real server-reachability based */}
-        <div className="flex items-center gap-2" title={isOnline ? t("topbar.serverReachable") : t("topbar.serverUnreachable")}>
+        {/* Online/Offline Status — icon-only, details on hover */}
+        <div
+          className="flex h-9 w-9 items-center justify-center rounded-md"
+          title={isOnline ? (wasOffline ? t("common.backOnline") : t("topbar.serverReachable")) : t("topbar.serverUnreachable")}
+          aria-label={isOnline ? t("topbar.serverReachable") : t("topbar.serverUnreachable")}
+        >
           {isOnline ? (
-            <div className="flex items-center gap-1 text-green-600">
+            <span className="relative flex items-center justify-center text-green-600">
               <Wifi className="h-4 w-4" />
-              <span className="text-xs hidden sm:inline">{wasOffline ? t("common.backOnline") : t("common.online")}</span>
-            </div>
+              {wasOffline && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-green-500 animate-pulse" />}
+            </span>
           ) : (
-            <div className="flex items-center gap-1 text-red-600">
+            <span className="relative flex items-center justify-center text-red-600">
               <WifiOff className="h-4 w-4" />
-              <span className="text-xs hidden sm:inline">{t("common.offline")}</span>
-              <AlertCircle className="h-3.5 w-3.5 text-red-500" />
-            </div>
-          )}
-          {wasOffline && isOnline && (
-            <span className="text-xs text-green-700 animate-pulse sm:hidden" aria-hidden>{t("common.reconnected")}</span>
+              <AlertCircle className="absolute -right-1 -top-1 h-3 w-3 text-red-500" />
+            </span>
           )}
         </div>
 
@@ -249,11 +256,11 @@ export function Topbar({ onMenuClick, title, children, onOpenCommandPalette }: T
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => window.location.assign("/users")}>
+            <DropdownMenuItem onSelect={() => router.push("/users")}>
               <User className="mr-2 h-4 w-4" />
               <span>{t("topbar.myAccountTeam")}</span>
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => window.location.assign("/settings")}>
+            <DropdownMenuItem onSelect={() => router.push("/settings")}>
               <Settings className="mr-2 h-4 w-4" />
               <span>{t("topbar.settings")}</span>
             </DropdownMenuItem>

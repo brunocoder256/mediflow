@@ -12,11 +12,13 @@ import {
   type TrialGate,
 } from "@/lib/trial-utils";
 import { Phone } from "lucide-react";
+import { getIdentityScope } from "@/lib/offline/identity";
 
 export function TrialBanner({ gate }: { gate: TrialGate | null }) {
+  const identityScope = getIdentityScope();
   // Prefer the fresh server gate, but fall back to the last-known cached gate so
   // the countdown still renders (and still counts down) while offline.
-  const [effective, setEffective] = React.useState<TrialGate | null>(gate ?? readCachedGate());
+  const [effective, setEffective] = React.useState<TrialGate | null>(() => gate ?? readCachedGate(identityScope));
   const effectiveRef = React.useRef(effective);
   effectiveRef.current = effective;
   const gateRef = React.useRef(gate);
@@ -24,11 +26,15 @@ export function TrialBanner({ gate }: { gate: TrialGate | null }) {
 
   // Keep the cache in sync with the freshest server data.
   React.useEffect(() => {
+    setEffective(gate ?? readCachedGate(identityScope));
+  }, [gate, identityScope]);
+
+  React.useEffect(() => {
     if (gate) {
-      cacheGate(gate);
+      cacheGate(gate, identityScope);
       setEffective(gate);
     }
-  }, [gate]);
+  }, [gate, identityScope]);
 
   const [live, setLive] = React.useState(() =>
     isTrialActive(effective) ? daysLeftInTrial(effective) : isPaidActive(effective) ? daysLeftInAccess(effective) : 0,

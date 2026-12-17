@@ -65,5 +65,7 @@ export async function POST() {
     }
   }
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true }, {
+    headers: { "Cache-Control": "private, no-store, max-age=0" },
+  });
 }

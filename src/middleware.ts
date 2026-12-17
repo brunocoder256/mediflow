@@ -2,7 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { rateLimit, setRateLimitHeaders } from "@/lib/rate-limit";
 
-const publicRoutes = ["/", "/auth/*", "/features", "/pricing", "/about", "/contact", "/demo", "/terms", "/privacy", "/_next/*", "/manifest.json", "/sw.js", "/offline.html", "/icon-*.png", "/mediflow-logo.png", "/Mediflow IQ logo.png"];
+const publicRoutes = ["/", "/auth/*", "/docs", "/docs/*", "/features", "/pricing", "/about", "/contact", "/demo", "/terms", "/privacy", "/sitemap.xml", "/robots.txt", "/_next/*", "/manifest.json", "/sw.js", "/icon-*.png", "/mediflow-logo.png", "/Mediflow IQ logo.png"];
 
 function isPublicRoute(pathname: string): boolean {
   return publicRoutes.some((route) => {
@@ -34,8 +34,14 @@ function applySecurityHeaders(response: NextResponse): NextResponse {
   return response;
 }
 
+function applyPrivateCacheHeaders(response: NextResponse): NextResponse {
+  response.headers.set("Cache-Control", "private, no-store, max-age=0");
+  response.headers.set("Vary", "Cookie, Authorization");
+  return response;
+}
+
 function applyCorsHeaders(response: NextResponse, origin: string | null): NextResponse {
-  const allowedOrigins = (process.env.CORS_ORIGINS || "http://localhost:3000,http://localhost:3333,https://mediflow.vercel.app,https://www.mediflowiq.online,https://mediflowiq.online")
+  const allowedOrigins = (process.env.CORS_ORIGINS || "http://localhost:3000,http://localhost:3333,https://www.mediflowiq.online,https://mediflowiq.online")
     .split(",")
     .map((o) => o.trim());
   const allowedOrigin = origin && allowedOrigins.includes(origin) ? origin : allowedOrigins[0];
@@ -99,6 +105,7 @@ export async function middleware(request: NextRequest) {
         status: 429,
         headers: {
           "Retry-After": String(retryAfter),
+          "Cache-Control": "private, no-store, max-age=0",
         },
       }
     );
@@ -138,8 +145,9 @@ export async function middleware(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   // Don't redirect API or asset requests — let them return JSON 401/404 instead of HTML redirect (fixes manifest Syntax error & api 404 loops)
-  if (isApi || pathname === "/manifest.json" || pathname === "/sw.js" || pathname === "/offline.html" || pathname.match(/\.(?:json|png|jpg|jpeg|svg|ico|webp)$/)) {
+  if (isApi || pathname === "/manifest.json" || pathname === "/sw.js" || pathname.match(/\.(?:json|png|jpg|jpeg|svg|ico|webp)$/)) {
     applySecurityHeaders(supabaseResponse);
+    if (isApi) applyPrivateCacheHeaders(supabaseResponse);
     applyCorsHeaders(supabaseResponse, request.headers.get("origin"));
 
     // Set rate limit headers for API responses (reuse the single computed result).
@@ -161,6 +169,7 @@ export async function middleware(request: NextRequest) {
       request.cookies.get("mediflow_offline_session")?.value === "1";
     if (offlineAuthorized) {
       applySecurityHeaders(supabaseResponse);
+      applyPrivateCacheHeaders(supabaseResponse);
       applyCorsHeaders(supabaseResponse, request.headers.get("origin"));
       return supabaseResponse;
     }
@@ -170,6 +179,7 @@ export async function middleware(request: NextRequest) {
   }
 
   applySecurityHeaders(supabaseResponse);
+  if (!isPublicRoute(pathname)) applyPrivateCacheHeaders(supabaseResponse);
 
   return supabaseResponse;
 }

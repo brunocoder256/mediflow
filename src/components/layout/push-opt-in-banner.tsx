@@ -38,10 +38,10 @@ export function PushOptInBanner() {
       if (result === "enabled") {
         toast({ title: "Phone notifications enabled", description: "Sale and stock alerts will reach this device.", variant: "success" });
       } else if (result === "denied") {
-        toast({ title: "Notification permission denied", description: "You can enable it later in Settings.", variant: "warning" });
+        toast({ title: "Notifications are turned off", description: "You can enable them later in Settings.", variant: "warning" });
       }
     } catch {
-      toast({ title: "Could not enable notifications", description: "Try again from Settings.", variant: "error" });
+      toast({ title: "Notifications weren't enabled", description: "Try again from Settings.", variant: "error" });
     } finally {
       setBusy(false);
     }

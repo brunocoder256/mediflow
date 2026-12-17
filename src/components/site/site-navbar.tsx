@@ -12,6 +12,7 @@ const NAV_LINKS = [
   { label: "Features", href: "/features" },
   { label: "Solutions", href: "/#solutions" },
   { label: "Pricing", href: "/pricing" },
+  { label: "Documentation", href: "/docs" },
   { label: "About", href: "/about" },
   { label: "Contact", href: "/contact" },
 ];
@@ -37,8 +38,8 @@ export function SiteNavbar() {
       className={cn(
         "sticky top-0 z-50 w-full border-b transition-all duration-300",
         scrolled
-          ? "border-border/60 bg-white/85 backdrop-blur-md shadow-sm"
-          : "border-transparent bg-white/60 backdrop-blur-sm",
+          ? "border-border/60 bg-white/85 backdrop-blur-md shadow-sm dark:bg-slate-950/85"
+          : "border-transparent bg-white/60 backdrop-blur-sm dark:bg-slate-950/60",
       )}
     >
       <div
@@ -88,7 +89,7 @@ export function SiteNavbar() {
         <button
           type="button"
           onClick={() => setMenuOpen((o) => !o)}
-          className="inline-flex items-center justify-center rounded-md p-2 text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 lg:hidden"
+          className="inline-flex items-center justify-center rounded-md p-2 text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 lg:hidden dark:text-slate-200 dark:hover:bg-slate-800"
           aria-expanded={menuOpen}
           aria-controls="mobile-menu"
           aria-label="Toggle navigation menu"
@@ -98,7 +99,7 @@ export function SiteNavbar() {
       </div>
 
       {menuOpen && (
-        <div id="mobile-menu" className="border-t border-border/60 bg-white/95 backdrop-blur-md lg:hidden">
+        <div id="mobile-menu" className="border-t border-border/60 bg-white/95 backdrop-blur-md lg:hidden dark:bg-slate-950/95">
           <nav className="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-3 sm:px-6" aria-label="Mobile">
             {NAV_LINKS.map((link) => (
               <Link

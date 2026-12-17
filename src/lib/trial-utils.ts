@@ -105,19 +105,25 @@ export function cyclesLeftInAccess(gate: TrialGate | null): number {
 
 const GATE_CACHE_KEY = 'mediflow_gate_cache';
 
-export function cacheGate(gate: TrialGate | null): void {
-  if (typeof window === 'undefined' || !gate) return;
+function gateCacheKey(identityScope?: string | null): string | null {
+  return identityScope ? `${GATE_CACHE_KEY}:${encodeURIComponent(identityScope)}` : null;
+}
+
+export function cacheGate(gate: TrialGate | null, identityScope?: string | null): void {
+  const key = gateCacheKey(identityScope);
+  if (typeof window === 'undefined' || !gate || !key) return;
   try {
-    localStorage.setItem(GATE_CACHE_KEY, JSON.stringify({ ...gate, _cached_at: new Date().toISOString() }));
+    localStorage.setItem(key, JSON.stringify({ ...gate, _cached_at: new Date().toISOString() }));
   } catch {
     /* ignore */
   }
 }
 
-export function readCachedGate(): TrialGate | null {
-  if (typeof window === 'undefined') return null;
+export function readCachedGate(identityScope?: string | null): TrialGate | null {
+  const key = gateCacheKey(identityScope);
+  if (typeof window === 'undefined' || !key) return null;
   try {
-    const raw = localStorage.getItem(GATE_CACHE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || !parsed.organization_id) return null;
@@ -127,10 +133,11 @@ export function readCachedGate(): TrialGate | null {
   }
 }
 
-export function clearCachedGate(): void {
-  if (typeof window === 'undefined') return;
+export function clearCachedGate(identityScope?: string | null): void {
+  const key = gateCacheKey(identityScope);
+  if (typeof window === 'undefined' || !key) return;
   try {
-    localStorage.removeItem(GATE_CACHE_KEY);
+    localStorage.removeItem(key);
   } catch {
     /* ignore */
   }

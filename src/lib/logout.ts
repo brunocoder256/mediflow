@@ -20,9 +20,10 @@
 //    session, and the offline-session signal.
 
 import { createBrowserClient } from "@/lib/supabase/client";
+import { beginIdentityTransition, getActiveIdentity } from "@/lib/offline/identity";
 import { expireOfflineSessionSignal } from "@/lib/offline/session-signal";
 import { clearReauthToken } from "@/lib/passcode";
-import { clearPwaPageCaches } from "@/lib/offline/pwa";
+import { clearSessionCaches } from "@/lib/offline/pwa";
 
 // Best-effort: expire any sb-* cookies that were written without httpOnly.
 function expireBrowserAuthCookies(): void {
@@ -41,14 +42,10 @@ function expireBrowserAuthCookies(): void {
 }
 
 async function clearLocalSessionData(): Promise<void> {
-  // Intentionally keep the cached user context (mediflow_user_context), the
-  // Dexie offline caches and the pending write queues so offline passcode
-  // re-entry can resume uninterrupted. Clear the offline-session signal and the
-  // stored reauth refresh token — the latter is a live credential and must not
-  // survive an explicit logout.
+  // Keep the account-scoped offline context and Dexie work for later passcode
+  // recovery, but remove every runtime cache that could contain private output.
   expireOfflineSessionSignal();
-  clearReauthToken();
-  await clearPwaPageCaches();
+  await clearSessionCaches();
   try {
     window.localStorage.removeItem("mediflow_last_sync");
   } catch {
@@ -64,7 +61,22 @@ async function clearLocalSessionData(): Promise<void> {
  * The caller is responsible for navigating away afterwards.
  */
 export async function performLogout(): Promise<void> {
-  // 1. Authoritative: clear cookies where the server can reach httpOnly ones.
+  const identity = getActiveIdentity();
+  beginIdentityTransition(true);
+  expireOfflineSessionSignal();
+  clearReauthToken(identity);
+
+  // 1. Drop the local session immediately so no auth listener can restore the
+  // outgoing account while the server cookie cleanup is in flight.
+  try {
+    const supabase = createBrowserClient();
+    await supabase.auth.signOut({ scope: "local" });
+  } catch {
+    // Server logout below remains authoritative for httpOnly cookies.
+  }
+  expireBrowserAuthCookies();
+
+  // 2. Authoritative: clear cookies where the server can reach httpOnly ones.
   //    Give it a hard timeout so an unreachable-but-unresponsive server (e.g.
   //    captive portal, dead WiFi that does not reject the request) can never
   //    make logout hang — offline logout must fail fast and continue locally.
@@ -82,15 +94,6 @@ export async function performLogout(): Promise<void> {
     clearTimeout(timer);
   }
 
-  // 2. Fallback for environments where the route above did not run (offline).
-  try {
-    const supabase = createBrowserClient();
-    await supabase.auth.signOut({ scope: "local" });
-  } catch {
-    /* ignore */
-  }
-  expireBrowserAuthCookies();
-
-  // 3. Local app state cleanup.
+  // 3. Clear private runtime caches, but preserve offline database records.
   await clearLocalSessionData();
 }

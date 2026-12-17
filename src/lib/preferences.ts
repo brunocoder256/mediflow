@@ -34,6 +34,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
 };
 
 export const PREFERENCES_STORAGE_KEY = "mediflow.preferences";
+const SCOPED_PREFERENCES_PREFIX = `${PREFERENCES_STORAGE_KEY}:`;
 
 /** Normalize arbitrary persisted/partial data into a valid preference object. */
 export function normalizePreferences(
@@ -49,10 +50,11 @@ export function normalizePreferences(
   };
 }
 
-export function readPreferences(): UserPreferences | null {
+export function readPreferences(identityScope?: string | null): UserPreferences | null {
   if (typeof window === "undefined") return null;
+  if (!identityScope) return null;
   try {
-    const raw = window.localStorage.getItem(PREFERENCES_STORAGE_KEY);
+    const raw = window.localStorage.getItem(`${SCOPED_PREFERENCES_PREFIX}${encodeURIComponent(identityScope)}`);
     if (!raw) return null;
     return normalizePreferences(JSON.parse(raw));
   } catch {
@@ -60,20 +62,25 @@ export function readPreferences(): UserPreferences | null {
   }
 }
 
-export function writePreferences(prefs: Partial<UserPreferences>): void {
+export function writePreferences(prefs: Partial<UserPreferences>, identityScope?: string | null): void {
   if (typeof window === "undefined") return;
+  if (!identityScope) return;
   try {
-    const next = { ...(readPreferences() ?? DEFAULT_PREFERENCES), ...prefs };
-    window.localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(normalizePreferences(next)));
+    const next = { ...(readPreferences(identityScope) ?? DEFAULT_PREFERENCES), ...prefs };
+    window.localStorage.setItem(
+      `${SCOPED_PREFERENCES_PREFIX}${encodeURIComponent(identityScope)}`,
+      JSON.stringify(normalizePreferences(next)),
+    );
   } catch {
     /* ignore */
   }
 }
 
-export function clearPreferences(): void {
+export function clearPreferences(identityScope?: string | null): void {
   if (typeof window === "undefined") return;
+  if (!identityScope) return;
   try {
-    window.localStorage.removeItem(PREFERENCES_STORAGE_KEY);
+    window.localStorage.removeItem(`${SCOPED_PREFERENCES_PREFIX}${encodeURIComponent(identityScope)}`);
   } catch {
     /* ignore */
   }

@@ -3,6 +3,7 @@ import "./globals.css";
 import { ToastProvider } from "@/hooks/use-toast";
 import { Toaster } from "@/components/ui/toast";
 import { InstallPrompt } from "@/components/layout/install-prompt";
+import { GlobalTooltip } from "@/components/ui/global-tooltip";
 import {
   SITE_NAME,
   SITE_URL,
@@ -103,6 +104,13 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var t=localStorage.getItem('theme');var d=t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme: dark)').matches);var r=document.documentElement;r.classList.toggle('dark',d);r.classList.toggle('light',!d);r.style.colorScheme=d?'dark':'light';}catch(e){}})();`,
+          }}
+        />
+      </head>
       <body className="antialiased min-h-screen">
         <JsonLd data={organizationSchema()} />
         <JsonLd data={webSiteSchema()} />
@@ -110,6 +118,7 @@ export default function RootLayout({
           {children}
           <InstallPrompt />
           <Toaster />
+          <GlobalTooltip />
         </ToastProvider>
       </body>
     </html>

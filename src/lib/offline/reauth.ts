@@ -12,6 +12,13 @@
 
 import { createBrowserClient } from "@/lib/supabase/client";
 import { readReauthToken, clearReauthToken } from "@/lib/passcode";
+import {
+  fetchVerifiedIdentity,
+  getActiveIdentity,
+  getActiveIdentityMode,
+  getSessionGeneration,
+  setVerifiedIdentity,
+} from "@/lib/offline/identity";
 
 export interface ReauthResult {
   restored: boolean;
@@ -27,21 +34,35 @@ export async function tryRestoreServerSession(): Promise<ReauthResult> {
   if (typeof window === "undefined") return { restored: false, reason: "none" };
   if (!navigator.onLine) return { restored: false, reason: "none" };
 
+  const identity = getActiveIdentity();
+  if (!identity || getActiveIdentityMode() !== "offline") return { restored: false, reason: "none" };
+  const generation = getSessionGeneration();
   const supabase = createBrowserClient();
 
-  // If we already have a live local/session, nothing to do.
+  const verifyServerIdentity = async (): Promise<boolean> => {
+    try {
+      const verified = await fetchVerifiedIdentity(identity.auth_user_id, generation);
+      return !!setVerifiedIdentity(verified, identity.auth_user_id, generation);
+    } catch {
+      return false;
+    }
+  };
+
+  // A local SDK session is not itself proof of the active tenant; verify it
+  // against the account-bound offline identity before enabling online work.
   try {
     const {
       data: { session },
     } = await supabase.auth.getSession();
-    if (session?.access_token) {
-      return { restored: true, reason: "online-session" };
+    if (session?.access_token && session.user.id === identity.auth_user_id) {
+      if (await verifyServerIdentity()) return { restored: true, reason: "online-session" };
+      return { restored: false, reason: "none" };
     }
   } catch {
-    /* continue */
+    // Continue to the account-specific refresh token.
   }
 
-  const creds = readReauthToken();
+  const creds = readReauthToken(identity);
   if (!creds) return { restored: false, reason: "none" };
 
   // Exchange the stored refresh token for a fresh server session. We use
@@ -52,7 +73,12 @@ export async function tryRestoreServerSession(): Promise<ReauthResult> {
       refresh_token: creds.refresh_token,
     });
     if (!error && data.session?.access_token) {
-      return { restored: true, reason: "refresh" };
+      if (data.session.user.id !== identity.auth_user_id) {
+        clearReauthToken(identity);
+        return { restored: false, reason: "none" };
+      }
+      if (await verifyServerIdentity()) return { restored: true, reason: "refresh" };
+      return { restored: false, reason: "none" };
     }
   } catch {
     /* fall through to clearing stale token below */
@@ -60,6 +86,6 @@ export async function tryRestoreServerSession(): Promise<ReauthResult> {
 
   // The refresh token was expired/revoked (long offline window). Drop it so we
   // don't attempt endlessly; the user can sign in normally when convenient.
-  clearReauthToken();
+  clearReauthToken(identity);
   return { restored: false, reason: "none" };
 }

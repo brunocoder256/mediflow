@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "mediflow-iq",
+  "main": "worker.ts",
+  "upload_source_maps": true,
+  "compatibility_date": "2026-11-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "NEXT_PUBLIC_SITE_URL": "https://www.mediflowiq.online",
+    "NEXT_PUBLIC_APP_URL": "https://www.mediflowiq.online",
+    "CORS_ORIGINS": "https://mediflowiq.online,https://www.mediflowiq.online",
+    "VAPID_SUBJECT": "mailto:admin@mediflow.ug"
+  },
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true
+  },
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  }
+}

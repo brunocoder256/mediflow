@@ -22,10 +22,9 @@ export default async function SuperAdminLayout({ children }: { children: React.R
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
         <div className="max-w-md rounded-lg border bg-card p-8 text-center">
-          <h1 className="text-xl font-bold">Access denied</h1>
+          <h1 className="text-xl font-bold">Admin access isn&apos;t available for this account</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Your account is not authorized to use the MediFlow IQ Administration panel. Please sign out and try the main
-            application.
+            You can continue using the main MediFlow IQ application. Sign in there for your normal work.
           </p>
         </div>
       </div>

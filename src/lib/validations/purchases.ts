@@ -9,11 +9,12 @@ export const createPurchaseSchema = z.object({
         unit_cost: z.number().min(0),
         discount: z.number().min(0).default(0),
         tax: z.number().min(0).default(0),
-    })).min(1),
+    })).min(1).max(300),
     notes: z.string().max(1000).optional().or(z.literal("")),
     expected_delivery_date: z.string().optional().or(z.literal("")),
     currency: z.string().max(10).optional(),
     payment_terms: z.string().max(100).optional(),
+    operation_id: z.string().uuid().optional(),
 });
 
 export const receivePurchaseSchema = z.object({

@@ -396,29 +396,87 @@ export async function unlinkSupplier(id: string) {
 
 // Bulk import preview + commit
 export async function bulkImportProducts(rows: any[]) {
-    const results: { success: number; failed: number; errors: any[] } = { success: 0, failed: 0, errors: [] };
+    const results: { success: number; failed: number; errors: any[]; created?: any[] } = { success: 0, failed: 0, errors: [] };
+    const toNum = (v: any) => {
+        if (v === '' || v === null || v === undefined) return undefined;
+        const s = String(v).replace(/,/g, '').trim();
+        if (!s) return undefined;
+        const n = Number(s);
+        return Number.isFinite(n) ? n : undefined;
+    };
+    const toInt = (v: any) => {
+        const n = toNum(v);
+        return n === undefined ? undefined : Math.max(0, Math.floor(n));
+    };
+    const pickEnum = (value: any, allowed: string[]) => {
+        const v = String(value ?? '').trim();
+        if (!v) return undefined;
+        const found = allowed.find((a) => a.toLowerCase() === v.toLowerCase());
+        return undefinedOrValue(found);
+    };
+    function undefinedOrValue(v: string | undefined) { return v; }
+    const productTypes = ["Human Medicine","Medical Device","Diagnostic / Test Product","Personal Care","Hygiene & Sanitation","First Aid","Nutrition & Wellness","Baby & Maternal Care","Other Pharmacy Product"];
+    const dosageForms = ["Tablet","Capsule","Syrup","Oral Liquid","Suspension","Cream","Ointment","Gel","Lotion","Drops","Inhaled Product","Injectable","Suppository","Powder","Sachet","Medical Device","Other"];
+    const strengthUnits = ["mg","g","mcg","ml","IU","%","mg/ml","units"];
+    const taxCategories = ["standard","zero","exempt"];
+
     for (let i = 0; i < rows.length; i++) {
-        const r = rows[i];
+        const r = rows[i] ?? {};
         try {
-            await createProduct({
-                name: r.name,
-                sku: r.sku || '',
-                barcode: r.barcode || '',
-                category_id: r.category_id || '',
-                unit_id: r.unit_id || '',
-                description: r.description || '',
-                generic_name: r.generic_name || '',
-                brand_name: r.brand_name || '',
-                reorder_level: Number(r.reorder_level) || 0,
-                manufacturer: r.manufacturer || '',
-                dosage_form: r.dosage_form || undefined,
-                strength: r.strength || '',
-                product_type: r.product_type || 'Human Medicine',
-            } as any);
+            const name = String(r.name ?? '').trim();
+            if (!name) throw new Error('Product Name is required');
+
+            const payload: any = {
+                name,
+                sku: String(r.sku ?? '').trim(),
+                barcode: String(r.barcode ?? '').trim(),
+                category_id: String(r.category_id ?? '').trim(),
+                // accept unit_id (uuid/name) or selling_unit/unit aliases from CSV
+                unit_id: String(r.unit_id ?? r.selling_unit ?? r.unit ?? r.unit_of_measure ?? '').trim(),
+                description: String(r.description ?? '').trim(),
+                generic_name: String(r.generic_name ?? '').trim(),
+                brand_name: String(r.brand_name ?? '').trim(),
+                reorder_level: toInt(r.reorder_level) ?? 0,
+                min_stock: toInt(r.min_stock) ?? 0,
+                max_stock: toInt(r.max_stock),
+                manufacturer: String(r.manufacturer ?? '').trim(),
+                strength: String(r.strength ?? '').trim(),
+                pack_size: toInt(r.pack_size),
+                product_type: pickEnum(r.product_type, productTypes) || 'Human Medicine',
+                default_selling_price: toNum(r.default_selling_price ?? r.selling_price),
+                default_purchase_cost: toNum(r.default_purchase_cost ?? r.purchase_cost),
+                tax_category: pickEnum(r.tax_category, taxCategories) || 'standard',
+            };
+
+            const dosage = pickEnum(r.dosage_form, dosageForms);
+            const strengthUnit = pickEnum(r.strength_unit, strengthUnits);
+            if (dosage) payload.dosage_form = dosage;
+            if (strengthUnit) payload.strength_unit = strengthUnit;
+            if (payload.max_stock === undefined) delete payload.max_stock;
+            if (payload.pack_size === undefined) delete payload.pack_size;
+            if (payload.default_selling_price === undefined) delete payload.default_selling_price;
+            if (payload.default_purchase_cost === undefined) delete payload.default_purchase_cost;
+            if (!payload.unit_id) delete payload.unit_id;
+            if (!payload.category_id) delete payload.category_id;
+            if (!payload.sku) delete payload.sku;
+            if (!payload.barcode) delete payload.barcode;
+
+            const qty = toInt(r.quantity ?? r.qty ?? r.opening_stock ?? r.stock_quantity);
+            if (qty !== undefined && qty < 0) throw new Error('Quantity must be 0 or more');
+            if (qty !== undefined && qty > 0) {
+                payload.initial_stock = {
+                    quantity: qty,
+                    purchase_price: toNum(r.default_purchase_cost ?? r.purchase_cost) ?? 0,
+                    selling_price: toNum(r.default_selling_price ?? r.selling_price) ?? 0,
+                };
+            }
+
+            const created = await createProduct(payload);
             results.success++;
+            (results.created ??= []).push({ id: (created as any)?.id, name: (created as any)?.name });
         } catch (e: any) {
             results.failed++;
-            results.errors.push({ row: i + 1, error: e.message, data: r });
+            results.errors.push({ row: i + 1, name: r?.name ?? '', error: e?.message || 'Import failed' });
         }
     }
     return results;

@@ -79,16 +79,15 @@ export function SubscriptionGatePopup({ gate }: { gate: TrialGate | null }) {
       <div className="sticky top-0 z-40 w-full border-b border-amber-300/60 bg-amber-50 px-4 py-2 text-center text-sm text-amber-900">
         {waitingApproval ? (
           <>
-            Unable to load data — <span className="font-semibold">subscription over</span>. To keep working, complete
-            your {formatPlanPrice(getPlan(effective.plan_tier).price)}/month payment with MediFlow IQ.{" "}
+            Your plan needs renewal to load new data. Complete your{" "}
+            {formatPlanPrice(getPlan(effective.plan_tier).price)}/month payment with MediFlow IQ.{" "}
             <a href={`tel:${effective.contact_phone_1 ?? "0768082948"}`} className="font-semibold underline">
               {effective.contact_phone_1 ?? "0768082948"}
             </a>
           </>
         ) : (
           <>
-            Unable to load data — account <span className="font-semibold">{effective.status}</span>. Contact MediFlow IQ to
-            reactivate.
+            Your account is paused ({effective.status}). Contact MediFlow IQ to get back to work.
           </>
         )}
       </div>
@@ -110,11 +109,11 @@ export function SubscriptionGatePopup({ gate }: { gate: TrialGate | null }) {
         </div>
 
         <h2 className="mt-4 text-xl font-bold">
-          {waitingApproval ? "Your subscription is over" : "Access paused"}
+          {waitingApproval ? "Plan renewal needed" : "Account paused"}
         </h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          {effective.organization_name ?? "This account"} can&apos;t access data until the subscription is renewed.
-          To keep working, complete your <span className="font-semibold">{formatPlanPrice(getPlan(effective.plan_tier).price)}/month</span> payment with
+          {effective.organization_name ?? "This account"} can continue once the plan is renewed.
+          Complete your <span className="font-semibold">{formatPlanPrice(getPlan(effective.plan_tier).price)}/month</span> payment with
           MediFlow IQ.
         </p>
 
@@ -122,17 +121,17 @@ export function SubscriptionGatePopup({ gate }: { gate: TrialGate | null }) {
           <p className="flex items-center gap-2 font-medium text-foreground">
             {waitingApproval && <Loader2 className="h-4 w-4 animate-spin text-amber-600" />}
             Status:
-            <span className="text-amber-600">{waitingApproval ? "Waiting for approval" : "Account suspended"}</span>
+              <span className="text-amber-600">{waitingApproval ? "Waiting for confirmation" : "Account paused"}</span>
           </p>
           <p className="mt-2 text-muted-foreground">
             {waitingApproval ? (
               <>
-                Your payment is with the MediFlow IQ administrators. Your dashboard will{" "}
-                <span className="font-medium text-foreground">reload automatically</span> the moment it&apos;s approved.
-                Until then, your data can&apos;t be loaded (subscription over).
+                Your payment is with the MediFlow IQ team. Your dashboard will{" "}
+                <span className="font-medium text-foreground">reload automatically</span> once it&apos;s confirmed.
+                Until then, new data stays paused.
               </>
             ) : (
-              "Your account is not active. Contact MediFlow IQ administrators to reactivate it."
+              "This account is paused. Contact MediFlow IQ to get it active again."
             )}
           </p>
           <ul className="mt-3 space-y-2">
@@ -161,7 +160,7 @@ export function SubscriptionGatePopup({ gate }: { gate: TrialGate | null }) {
         </div>
 
         <p className="mt-4 text-xs text-muted-foreground">
-          This reminder will return in a minute until your account is approved.
+          We&apos;ll check again in a minute and continue automatically once your account is ready.
         </p>
       </div>
         </div>

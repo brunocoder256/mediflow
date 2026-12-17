@@ -9,21 +9,42 @@
 import * as React from "react";
 import { liveQuery } from "dexie";
 import { db } from "./db";
+import {
+  getActiveIdentity,
+  getIdentityScope,
+  subscribeToIdentityChanges,
+} from "./identity";
+import { filterRowsByCurrentOwner } from "./cached-fetch";
 
 export type PendingTag = { pendingSync: true };
 
 function useLiveRows<T>(query: () => Promise<T[]>): T[] {
   const [rows, setRows] = React.useState<T[]>([]);
+  const [identityScope, setIdentityScope] = React.useState(() => getIdentityScope());
+  React.useEffect(() => subscribeToIdentityChanges(() => {
+    setRows([]);
+    setIdentityScope(getIdentityScope());
+  }), []);
   React.useEffect(() => {
+    setRows([]);
+    const identity = getActiveIdentity();
+    if (!identity || !identityScope) return;
+    let active = true;
     const observable = liveQuery(query);
     const sub = observable.subscribe({
-      next: (v) => setRows((v ?? []) as T[]),
+      next: (v) => {
+        void filterRowsByCurrentOwner((v ?? []) as Array<T & { operation_id?: string | null }>, identity)
+          .then((owned) => {
+            if (active) setRows(owned);
+          });
+      },
       error: () => {},
     });
     return () => {
+      active = false;
       sub.unsubscribe();
     };
-  }, [query]);
+  }, [query, identityScope]);
   return rows;
 }
 
@@ -78,6 +99,10 @@ const pendingCustomersQuery = () =>
 
 const pendingPurchasesQuery = () =>
   db.cachedPurchases.where("sync_status").equals("pending").toArray();
+
+const pendingPurchaseReceivesQuery = async () =>
+  (await db.syncQueue.where("table_name").equals("purchases").toArray())
+    .filter((entry) => entry.status === "pending" && (entry.payload as any)?.action === "receive");
 
 export function usePendingProducts(): PendingProductRow[] {
   const rows = useLiveRows(pendingProductsQuery);
@@ -327,24 +352,7 @@ export interface PendingBatchRow {
 
 export function usePendingStock(): PendingBatchRow[] {
   const products = usePendingProducts();
-  const [receives, setReceives] = React.useState<any[]>([]);
-
-  React.useEffect(() => {
-    const load = async () => {
-      try {
-        const entries = await db.syncQueue.where("table_name").equals("purchases").toArray();
-        const pendingReceives = entries.filter(
-          (e) => e.status === "pending" && (e as any).payload?.action === "receive"
-        );
-        setReceives(pendingReceives);
-      } catch {
-        setReceives([]);
-      }
-    };
-    void load();
-    const id = window.setInterval(load, 3000);
-    return () => window.clearInterval(id);
-  }, []);
+  const receives = useLiveRows(pendingPurchaseReceivesQuery);
 
   return React.useMemo(() => {
     const rows: PendingBatchRow[] = [];
