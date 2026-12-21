@@ -30,6 +30,7 @@ export const receivePurchaseSchema = z.object({
         selling_price: z.number().min(0).optional(),
         manufacturing_date: z.string().optional(),
     })).min(1),
+    operation_id: z.string().uuid().optional(),
 });
 
 export const purchaseStatusSchema = z.object({

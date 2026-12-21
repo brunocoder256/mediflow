@@ -15,6 +15,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatCard } from "@/components/ui/stat-card";
 import { useOnlineStatus } from "@/hooks/use-online-status";
+import { useSessionContext } from "@/hooks/session-context";
 import { queuePurchaseCreate, queuePurchaseReceive, queuePurchaseStatus, queuePurchaseCancel, queueSupplierPayment, getPurchasePendingCount } from "@/lib/offline/sync";
 import { cachedFetch, invalidateCache } from "@/lib/offline/cached-fetch";
 import { usePendingPurchases } from "@/lib/offline/pending-overlay";
@@ -29,6 +30,7 @@ export default function PurchasesPage(){
     ? `mediflow_preselect_supplier:${identity.user_id}:${identity.organization_id}`
     : null;
   const { isOnline } = useOnlineStatus();
+  const { me } = useSessionContext();
   const [loading,setLoading]=React.useState(true);
   const [tab,setTab]=React.useState("all");
   const [q,setQ]=React.useState("");
@@ -60,6 +62,8 @@ export default function PurchasesPage(){
   const [canViewFin,setCanViewFin]=React.useState(true);
   const [supplierHistory,setSupplierHistory]=React.useState<any[]>([]);
   const [creatingPurchase,setCreatingPurchase]=React.useState(false);
+  const [receivingPurchase,setReceivingPurchase]=React.useState(false);
+  const [receiveOperationId,setReceiveOperationId]=React.useState<string>("");
   const [linePage,setLinePage]=React.useState(1);
   const perPage=20;
   const linesPerPage=25;
@@ -88,19 +92,15 @@ export default function PurchasesPage(){
   // Fail-open: only mask purchase money once we positively know the user lacks a
   // purchasing/financial permission (kept consistent with the Suppliers page).
   React.useEffect(()=>{
-    fetch("/api/me").then(r=>r.ok? r.json(): null).then(j=>{
-      if(j && Array.isArray(j.permissions)){
-        const p = j.permissions;
-        setCanViewFin(
-          p.includes("users.manage") ||
-          p.includes("purchases.approve") ||
-          p.includes("suppliers.view_financials") ||
-          p.includes("reports.view_financial") ||
-          p.includes("reports.view_costs")
-        );
-      }
-    }).catch(()=>{});
-  },[]);
+    const p = Array.isArray(me?.permissions) ? me.permissions : [];
+    setCanViewFin(
+      p.includes("users.manage") ||
+      p.includes("purchases.approve") ||
+      p.includes("suppliers.view_financials") ||
+      p.includes("reports.view_financial") ||
+      p.includes("reports.view_costs")
+    );
+  },[me]);
 
   // Supplier page hands off a supplier id by URL or a per-account local key.
   const preselectRef = React.useRef<string|null>(null);
@@ -266,6 +266,7 @@ export default function PurchasesPage(){
   const openReceive=async(p:Purchase)=>{
     if((p as any).pendingSync) return alert("This purchase hasn't synced yet — receive goods after it syncs.");
     setShowReceive(p);
+    setReceiveOperationId(crypto.randomUUID());
     const j=await cachedFetch<any>(`/api/purchases?id=${p.id}`).catch(()=>null);
     setReceiveDetail(j);
     if(!j){ if(!isOnline) alert("Offline — no cached copy of this PO's items. Go online once to receive it."); return; }
@@ -279,42 +280,47 @@ export default function PurchasesPage(){
 
   const submitReceive=async()=>{
     if(!showReceive) return;
-    // flatten batches that have qty>0
-    const flat:any[]=[];
-    for(const g of receiveGroups){
-      for(const b of g.batches){
-        if(!b.quantity_received || Number(b.quantity_received)<=0) continue;
-        const qty = Number(b.quantity_received);
-        if(qty > g.remaining + g.quantity_received){
-          // over-receiving warning but allow
+    if(receivingPurchase) return;
+    setReceivingPurchase(true);
+    try {
+      // flatten batches that have qty>0
+      const flat:any[]=[];
+      for(const g of receiveGroups){
+        for(const b of g.batches){
+          if(!b.quantity_received || Number(b.quantity_received)<=0) continue;
+          const qty = Number(b.quantity_received);
+          if(qty > g.remaining + g.quantity_received){
+            // over-receiving warning but allow
+          }
+          if(!b.batch_number || !b.expiry_date) { alert(`Batch number & expiry required for ${g.product_name}`); return; }
+          const exp=new Date(b.expiry_date); const today=new Date(); today.setHours(0,0,0,0);
+          if(isNaN(exp.getTime())) { alert(`Invalid expiry for ${g.product_name} batch ${b.batch_number}`); return; }
+          if(exp <= today) { alert(`Batch ${b.batch_number} already expired`); return; }
+          flat.push({
+            purchase_item_id: g.purchase_item_id, product_id: g.product_id, quantity_received: qty, unit_cost: Number(b.unit_cost), batch_number: b.batch_number.trim(), expiry_date: b.expiry_date, supplier_id: showReceive.supplier_id, selling_price: Number(b.selling_price)
+          });
         }
-        if(!b.batch_number || !b.expiry_date) return alert(`Batch number & expiry required for ${g.product_name}`);
-        // expiry validation client side
-        const exp=new Date(b.expiry_date); const today=new Date(); today.setHours(0,0,0,0);
-        if(isNaN(exp.getTime())) return alert(`Invalid expiry for ${g.product_name} batch ${b.batch_number}`);
-        if(exp <= today) return alert(`Batch ${b.batch_number} already expired`);
-        flat.push({
-          purchase_item_id: g.purchase_item_id, product_id: g.product_id, quantity_received: qty, unit_cost: Number(b.unit_cost), batch_number: b.batch_number.trim(), expiry_date: b.expiry_date, supplier_id: showReceive.supplier_id, selling_price: Number(b.selling_price)
-        });
       }
-    }
-    if(flat.length===0) return alert("Enter quantity for at least one batch");
-    if(!isOnline){
-      await queuePurchaseReceive({ purchase_order_id: showReceive.id, received_items: flat } as any);
-      alert("Offline — receipt queued. Inventory will update when online. Idempotent via operation_id.");
-      setShowReceive(null);
-      setPendingCount(c=>c+1);
-      return;
-    }
-    const r=await fetch("/api/purchases",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"receive", purchase_order_id: showReceive.id, received_items: flat})});
-    const j=await r.json();
-    if(!r.ok) alert(j.error); else {
+      if(flat.length===0) { alert("Enter quantity for at least one batch"); return; }
+      if(!isOnline){
+        await queuePurchaseReceive({ purchase_order_id: showReceive.id, received_items: flat } as any);
+        alert("Offline - receipt queued. Inventory will update when online. Idempotent via operation_id.");
+        setShowReceive(null);
+        setPendingCount(c=>c+1);
+        return;
+      }
+      const r=await fetch("/api/purchases",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"receive", purchase_order_id: showReceive.id, received_items: flat, operation_id: receiveOperationId || crypto.randomUUID()})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok) { alert(j.error || `Receipt failed (${r.status})`); return; }
       if(j.variances?.length) alert(`Received with ${j.variances.length} variance(s): `+ JSON.stringify(j.variances.slice(0,2)));
       setShowReceive(null); fetchAll();
       if(showDetail) openDetail(showReceive);
+    } catch (e:any) {
+      alert(e?.message || "Network error while receiving goods.");
+    } finally {
+      setReceivingPurchase(false);
     }
   };
-
   const handleStatus=async(p:Purchase, status:string)=>{
     if((p as any).pendingSync) return alert("Pending sync — update status after it syncs.");
     if(!confirm(`Change ${p.purchase_number} to ${status}?`)) return;
@@ -855,7 +861,7 @@ export default function PurchasesPage(){
                   </CardContent>
                 </Card>
               ))}
-              <Button onClick={submitReceive} className="w-full"><Truck className="h-4 w-4 mr-2"/>Confirm Receipt — Create Batches & Stock Movements {isOnline?"(online)":"(queue offline)"}</Button>
+              <Button onClick={submitReceive} className="w-full" disabled={receivingPurchase}><Truck className="h-4 w-4 mr-2"/>{receivingPurchase ? "Receiving..." : `Confirm Receipt - Create Batches & Stock Movements ${isOnline?"(online)":"(queue offline)"}`}</Button>
               <p className="text-xs text-muted-foreground text-center">Partial → PARTIALLY_RECEIVED • Full → RECEIVED. Each batch → product_batches (qty_available) + stock_movements PURCHASE • Historical cost preserved • FEFO-ready.</p>
               <div className="flex gap-2">
                 <Button variant="outline" size="sm" onClick={()=>{

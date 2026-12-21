@@ -15,6 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/ui/page-header";
 import { HelpAnswerView } from "@/components/help/help-answer";
 import { useOnlineStatus } from "@/hooks/use-online-status";
+import { useSessionContext } from "@/hooks/session-context";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import {
@@ -81,6 +82,7 @@ function saveFeedback(map: Record<string, "helpful" | "unhelpful">) {
 export function AskMediFlow() {
   const { isOnline } = useOnlineStatus();
   const { toast } = useToast();
+  const { me, loading: sessionLoading } = useSessionContext();
   const searchParams = useSearchParams();
 
   const fromPath = searchParams.get("from") ?? "";
@@ -95,24 +97,19 @@ export function AskMediFlow() {
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLTextAreaElement>(null);
 
-  // Load permissions once. Offline, the fetch fails and we keep showing links
-  // optimistically (the destination pages enforce their own authorization).
   React.useEffect(() => {
-    let cancelled = false;
-    fetch("/api/me", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("no"))))
-      .then((data) => {
-        if (cancelled) return;
-        setPerm({ status: "ready", permissions: Array.isArray(data.permissions) ? data.permissions : [] });
-      })
-      .catch(() => {
-        if (!cancelled) setPerm({ status: "error", permissions: null });
-      });
     setFeedback(loadFeedback());
-    return () => {
-      cancelled = true;
-    };
   }, []);
+
+  // Use the shared session payload; offline/loading keeps links optimistic
+  // because the destination pages enforce their own authorization.
+  React.useEffect(() => {
+    if (sessionLoading) return;
+    setPerm({
+      status: me ? "ready" : "error",
+      permissions: me && Array.isArray(me.permissions) ? me.permissions : null,
+    });
+  }, [me, sessionLoading]);
 
   React.useEffect(() => {
     const el = scrollRef.current;

@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Search, ShoppingCart, Plus, Minus, Trash2, Banknote, CreditCard, Smartphone, Pause, Receipt as ReceiptIcon, WifiOff, Wifi, MapPin, RefreshCw, AlertTriangle, Clock, User, X, Eye, RotateCcw, CheckCircle2 } from "lucide-react";
 import { Receipt, printReceipt } from "@/components/receipt";
 import { useOnlineStatus } from "@/hooks/use-online-status";
+import { useSessionContext } from "@/hooks/session-context";
 import { db } from "@/lib/offline/db";
 import { processSyncQueue, setupAutoSync, queuePosSale, listCurrentSyncQueue } from "@/lib/offline/sync";
 import { cachedFetch } from "@/lib/offline/cached-fetch";
@@ -185,6 +186,7 @@ export default function PosPage(){
   const [remoteResults,setRemoteResults]=React.useState<Product[]>([]);
   const [remoteSearching,setRemoteSearching]=React.useState(false);
   const {isOnline}=useOnlineStatus();
+  const { me } = useSessionContext();
   const searchRef=React.useRef<HTMLInputElement>(null);
   const [cashierName,setCashierName]=React.useState<string>(()=> (typeof window!=="undefined" ? getCachedCashierName() : "Cashier") || "Cashier");
   const [showHeld,setShowHeld]=React.useState(false);
@@ -282,11 +284,14 @@ export default function PosPage(){
       if(ctx?.organization_settings){ setOrgSettings(ctx.organization_settings); setExpiryWarningDays((ctx.organization_settings as any).expiry_warning_days ?? 90); }
     });
     cachedFetch("/api/categories").then((j:any)=>{ if(Array.isArray(j)) setCategories(j); }).catch(()=>{});
-    cachedFetch("/api/me").then((j:any)=>{ if(j?.full_name){ setCashierName(j.full_name); writeUserContext({ full_name: j.full_name, email: j.email ?? null, organization_id: j.organization_id ?? null }); } }).catch(()=>{
-      const cached = getCachedCashierName();
-      if(cached) setCashierName(cached);
-    });
   },[]);
+
+  React.useEffect(()=>{
+    if (me?.full_name) {
+      setCashierName(me.full_name);
+      writeUserContext({ full_name: me.full_name, email: me.email ?? null, organization_id: me.organization_id ?? null });
+    }
+  },[me]);
 
   // when branch changes refresh products + cash session + held sales
   React.useEffect(()=>{

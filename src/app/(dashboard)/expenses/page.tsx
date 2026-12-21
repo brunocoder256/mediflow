@@ -16,6 +16,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { StatCard } from "@/components/ui/stat-card";
 import { Search, Plus, DollarSign, Eye, Edit, Trash2, Download, Wifi, WifiOff, RefreshCw, Receipt, Building2, Users, Calendar, CreditCard, FileText, History, Undo2, Copy, Printer, Paperclip, AlertTriangle, TrendingUp } from "lucide-react";
 import { useOnlineStatus } from "@/hooks/use-online-status";
+import { useSessionContext } from "@/hooks/session-context";
 import { queueExpenseCreate, queueExpenseAction, queueExpenseUpdate, queueExpenseDelete, getExpensePendingCount } from "@/lib/offline/sync";
 import { usePendingExpenses, useMediflowSynced } from "@/lib/offline/pending-overlay";
 import { cachedFetch } from "@/lib/offline/cached-fetch";
@@ -52,6 +53,7 @@ const emptyAttachment = () => ({ file_name: "", file_url: "", document_type: "RE
 
 export default function ExpensesPage(){
   const {isOnline}=useOnlineStatus();
+  const { me } = useSessionContext();
   const pendingExpenses = usePendingExpenses();
   const [loading,setLoading]=React.useState(true);
   const [q,setQ]=React.useState("");
@@ -109,10 +111,8 @@ export default function ExpensesPage(){
   const canVoid=can(EXPENSE_PERMISSIONS.void);
 
   React.useEffect(()=>{
-    cachedFetch<{permissions?:string[]}>("/api/me")
-      .then(j=>setPermissions(Array.isArray(j.permissions)?j.permissions:[]))
-      .catch(()=>setPermissions([]));
-  },[]);
+    setPermissions(Array.isArray(me?.permissions) ? me.permissions : null);
+  },[me]);
 
   React.useEffect(()=>{ const id=setTimeout(()=>setDebouncedQ(q),300); return ()=>clearTimeout(id); },[q]);
   React.useEffect(()=>{

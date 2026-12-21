@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -9,7 +8,7 @@ import { NAV_PERMISSION_MAP } from "@/lib/permissions-catalog";
 import { ChevronsLeft, ChevronsRight } from "lucide-react";
 import { MediFlowMark } from "@/components/brand/mediflow-logo";
 import { useT } from "@/hooks/preferences-context";
-import { cachedFetch } from "@/lib/offline/cached-fetch";
+import { useSessionContext } from "@/hooks/session-context";
 
 interface SidebarProps {
   collapsed: boolean;
@@ -19,22 +18,8 @@ interface SidebarProps {
 export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const pathname = usePathname();
   const t = useT();
-  const [permissions, setPermissions] = React.useState<string[] | null>(null);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const data = await cachedFetch<{ permissions?: string[] }>("/api/me");
-        if (!cancelled) setPermissions(data.permissions ?? []);
-      } catch {
-        if (!cancelled) setPermissions([]);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const { me } = useSessionContext();
+  const permissions = me && Array.isArray(me.permissions) ? me.permissions : null;
 
   const visible = navItems.filter((item) => {
     if (permissions === null) return true; // show all while loading to avoid flash-empty

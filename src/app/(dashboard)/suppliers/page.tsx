@@ -15,6 +15,7 @@ import { StatCard } from "@/components/ui/stat-card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOnlineStatus } from "@/hooks/use-online-status";
+import { useSessionContext } from "@/hooks/session-context";
 import { queueSupplierCreate, queueSupplierUpdate, queueSupplierPayment, queueSupplierDelete, getSupplierPendingCount, listCurrentSyncQueue } from "@/lib/offline/sync";
 import { usePendingSuppliers } from "@/lib/offline/pending-overlay";
 import { cachedFetch, invalidateCache } from "@/lib/offline/cached-fetch";
@@ -37,6 +38,7 @@ function statusBadge(s:string){
 
 export default function SuppliersPage(){
   const { isOnline } = useOnlineStatus();
+  const { me } = useSessionContext();
   const [loading,setLoading]=React.useState(true);
   const [data,setData]=React.useState<Supplier[]>([]);
   const [count,setCount]=React.useState(0);
@@ -148,8 +150,12 @@ const [sRes, bRes, pRes]=await Promise.all([
     fetch("/api/suppliers?creditApprovals=1").then(r=>r.json()).then(j=>{ if(Array.isArray(j)) setCreditApprovals(j); }).catch(()=>{});
     fetch("/api/settings").then(r=>r.json()).then(j=>{ const os=j?.organization_settings ?? {}; const v=os.supplier_price_alert_pct ?? j?.supplier_price_alert_pct; if(v!=null) setPriceThreshold(Number(v)); if(os.supplier_catalogue_import_enabled!=null) setCatalogueEnabled(!!os.supplier_catalogue_import_enabled); }).catch(()=>{});
     // Fail-open: only mask financials once we positively know the user lacks the permission.
-    fetch("/api/me").then(r=>r.ok? r.json(): null).then(j=>{ if(j && Array.isArray(j.permissions)){ setCanViewFin(j.permissions.includes("suppliers.view_financials") || j.permissions.includes("users.manage")); } }).catch(()=>{});
   },[]);
+
+  React.useEffect(()=>{
+    const p = Array.isArray(me?.permissions) ? me.permissions : [];
+    setCanViewFin(p.includes("suppliers.view_financials") || p.includes("users.manage"));
+  },[me]);
 
   const kpi = React.useMemo(()=>{
     if(summary){

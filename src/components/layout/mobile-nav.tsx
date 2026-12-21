@@ -10,7 +10,7 @@ import { Banknote } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { MediFlowMark } from "@/components/brand/mediflow-logo";
 import { useT } from "@/hooks/preferences-context";
-import { cachedFetch } from "@/lib/offline/cached-fetch";
+import { useSessionContext } from "@/hooks/session-context";
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -55,23 +55,8 @@ const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
 export function MobileNav({ open, onOpenChange }: MobileNavProps) {
   const pathname = usePathname();
   const t = useT();
-  const [permissions, setPermissions] = React.useState<string[] | null>(null);
-
-  React.useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const data = await cachedFetch<{ permissions?: string[] }>("/api/me");
-        if (!cancelled) setPermissions(data.permissions ?? []);
-      } catch {
-        if (!cancelled) setPermissions([]);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [open]);
+  const { me } = useSessionContext();
+  const permissions = me && Array.isArray(me.permissions) ? me.permissions : null;
 
   const visible = navItems.filter((item) => {
     if (permissions === null) return true;

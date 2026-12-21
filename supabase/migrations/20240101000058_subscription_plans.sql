@@ -1,6 +1,6 @@
 -- Migration: 00058_subscription_plans.sql
--- Three subscription tiers: Starter (20,000), Pro Pharmacy (50,000),
--- Enterprise (100,000 UGX per month).
+-- Three subscription tiers: Starter (40,000), Pro Pharmacy (70,000),
+-- Enterprise (200,000 UGX per month; annual payments are 12x monthly).
 --
 -- The billing *stage* stays on organizations.plan ('trial' | 'full'). The
 -- selected subscription *tier* is tracked separately as plan_tier so we can

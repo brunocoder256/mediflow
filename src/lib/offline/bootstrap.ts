@@ -12,12 +12,11 @@ const BOOTSTRAP_TTL_MS = 6 * 60 * 60 * 1000;
 const CONCURRENCY = 4;
 
 const ENDPOINTS = [
-  "/api/me",
+  "/api/session-context",
   "/api/settings",
   "/api/branches",
   "/api/permissions",
   "/api/preferences",
-  "/api/trial",
   "/api/dashboard",
   "/api/products",
   "/api/categories",

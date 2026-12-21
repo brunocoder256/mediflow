@@ -26,7 +26,8 @@ import {
 } from "@/components/ui/dialog";
 import { Search } from "lucide-react";
 import { planTierLabel } from "@/lib/trial-utils";
-import { PLANS, type PlanTier, getPlan, formatPlanPrice } from "@/lib/plans";
+import { PLANS, type PlanTier, annualPrice, getPlan, formatPlanPrice } from "@/lib/plans";
+import { formatBillingDate, getPaidAccessEndsAt } from "@/lib/billing";
 
 type UpgradeRequest = {
   id: string;
@@ -212,9 +213,9 @@ export default function SuperAdminAccountsPage() {
         if (kind === "approve" && json.login?.provisionalPassword) {
           description = `Temporary password for ${json.login.email}: ${json.login.provisionalPassword} (share it with the owner).`;
         } else if (kind === "approve") {
-          description = `${json.login?.email ?? ""} can now sign in (${json.trial_days ?? 30}-day free trial starts now).`;
+          description = `${json.login?.email ?? ""} can now sign in — free until billing cycle ${json.billing_cycle ?? "the 1st of the month"}.`;
         } else if (kind === "extend-trial") {
-          description = `${json.trial_days ?? "(unknown)"} more days added. The owner can sign in immediately.`;
+          description = `Trial set to ${json.trial_days ?? "(unknown)"} day(s), ending ${json.billing_cycle ?? "as configured"}. The owner can sign in immediately.`;
         } else if (kind === "grant-full") {
           description = `${json.months ?? 1} month(s) of full access granted. ${json.paid_cycles ?? 0} cycle(s) remaining until ${new Date(json.access_ends_at ?? Date.now()).toLocaleDateString()}.`;
         } else if (kind === "approve-full") {
@@ -457,7 +458,7 @@ export default function SuperAdminAccountsPage() {
                     <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Phone</dt><dd>{selected.owner_phone}</dd></div>
                     <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Location</dt><dd>{selected.location || "—"}</dd></div>
                     <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Registered</dt><dd>{new Date(selected.created_at).toLocaleString()}</dd></div>
-                    <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Plan</dt><dd className="text-right">{getPlan(selected.organizations?.plan_tier ?? selected.plan_tier).name} · {formatPlanPrice(getPlan(selected.organizations?.plan_tier ?? selected.plan_tier).price)}/mo</dd></div>
+                    <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Plan</dt><dd className="text-right">{getPlan(selected.organizations?.plan_tier ?? selected.plan_tier).name} · {formatPlanPrice(getPlan(selected.organizations?.plan_tier ?? selected.plan_tier).price)}/mo · {formatPlanPrice(annualPrice(getPlan(selected.organizations?.plan_tier ?? selected.plan_tier).price))}/yr</dd></div>
                     <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Billing</dt><dd>{selected.organizations?.plan === "trial" ? "Trial" : selected.organizations?.plan === "full" ? "Paid" : "—"}</dd></div>
                     <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Tier</dt><dd>{planTierLabel(selected.organizations?.plan_tier ?? selected.plan_tier)}</dd></div>
                     <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Trial ends</dt><dd>{fmtDate(selected.organizations?.trial_ends_at)}</dd></div>
@@ -499,6 +500,11 @@ export default function SuperAdminAccountsPage() {
                     <Button className="flex-1" variant="outline" onClick={() => { setPlanTier(dialogTierFor(selected)); setDialog("grant-full"); }}>
                       {selected.organizations.plan === "full" ? "Add Paid Cycles" : "Grant Full Access"}
                     </Button>
+                    {selected.organizations.plan === "trial" && (
+                      <Button variant="outline" className="flex-1" onClick={() => setDialog("extend-trial")}>
+                        Edit Trial Days
+                      </Button>
+                    )}
                     <Button variant="destructive" className="flex-1" onClick={() => setDialog("suspend")}>
                       Deactivate Account
                     </Button>
@@ -510,7 +516,7 @@ export default function SuperAdminAccountsPage() {
                 {displayStatus(selected) === "trial_expired" && (
                   <>
                     <Button className="flex-1" onClick={() => { setPlanTier(dialogTierFor(selected)); setDialog("approve-full"); }}>Approve</Button>
-                    <Button variant="outline" className="flex-1" onClick={() => setDialog("extend-trial")}>Extend Trial</Button>
+                    <Button variant="outline" className="flex-1" onClick={() => setDialog("extend-trial")}>Edit Trial Days</Button>
                     <Button variant="destructive" className="flex-1" onClick={() => setDialog("suspend")}>Suspend</Button>
                   </>
                 )}
@@ -616,24 +622,28 @@ export default function SuperAdminAccountsPage() {
         {selected && (
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Extend trial period</DialogTitle>
+              <DialogTitle>Edit trial days</DialogTitle>
               <DialogDescription>
-                Re-open {selected.business_name}&apos;s full access for more days. They can sign in immediately.
+                Set {selected.business_name}&apos;s remaining trial period. Your value is the source of truth and takes effect immediately.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-1 text-sm">
               <p><span className="text-muted-foreground">Business:</span> {selected.business_name} ({selected.reference})</p>
               <p><span className="text-muted-foreground">Owner:</span> {selected.owner_full_name} ({selected.owner_email})</p>
               <p><span className="text-muted-foreground">Contact:</span> {selected.owner_phone}</p>
+              {selected.organizations?.trial_ends_at && (
+                <p><span className="text-muted-foreground">Current trial ends:</span> {fmtDate(selected.organizations.trial_ends_at)}</p>
+              )}
             </div>
             <div className="space-y-2">
-              <Label htmlFor="extend-days">Extra days</Label>
-              <Input id="extend-days" type="number" min={1} max={90} value={extendDays} onChange={(e) => setExtendDays(Math.max(1, Math.min(90, Number(e.target.value) || 30)))} />
+              <Label htmlFor="extend-days">Trial days from now</Label>
+              <Input id="extend-days" type="number" min={1} max={365} value={extendDays} onChange={(e) => setExtendDays(Math.max(1, Math.min(365, Number(e.target.value) || 1)))} />
+              <p className="text-xs text-muted-foreground">Access ends on {formatBillingDate(new Date(Date.now() + extendDays * 86_400_000))}.</p>
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setDialog(null)} disabled={busy !== null}>Cancel</Button>
-              <Button onClick={() => runAction("extend-trial", selected.id, { trial_days: extendDays })} loading={busy === "extend-trial"} loadingLabel="Extending...">
-                Extend Trial
+              <Button onClick={() => runAction("extend-trial", selected.id, { trial_days: extendDays })} loading={busy === "extend-trial"} loadingLabel="Saving...">
+                Save Trial Days
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -660,7 +670,7 @@ export default function SuperAdminAccountsPage() {
               <Select id="approve-plan" value={planTier} onChange={(e) => setPlanTier(e.target.value as PlanTier)}>
                 {PLANS.map((p) => (
                   <option key={p.tier} value={p.tier}>
-                    {p.name} — {formatPlanPrice(p.price)}/month
+                    {p.name} — {formatPlanPrice(p.price)}/month · {formatPlanPrice(annualPrice(p.price))}/year
                   </option>
                 ))}
               </Select>
@@ -674,13 +684,14 @@ export default function SuperAdminAccountsPage() {
                 onChange={(e) => setApproveMonths(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
               />
               <p className="text-xs text-muted-foreground">
-                {formatPlanPrice(getPlan(planTier).price)} per month · {approveMonths} month{approveMonths !== 1 ? "s" : ""} = UGX{" "}
+                {formatPlanPrice(getPlan(planTier).price)} per month · {formatPlanPrice(annualPrice(getPlan(planTier).price))} per year ·{" "}
+                {approveMonths} month{approveMonths !== 1 ? "s" : ""} = UGX{" "}
                 {(approveMonths * getPlan(planTier).price).toLocaleString()}
               </p>
               <p className="rounded-md bg-muted/30 p-2 text-xs text-muted-foreground">
                 Access will be granted until{" "}
                 <span className="font-medium text-foreground">
-                  {new Date(Date.now() + approveMonths * 30.4375 * 86_400_000).toLocaleDateString()}
+                  {formatBillingDate(getPaidAccessEndsAt(approveMonths))}
                 </span>
                 . The owner&apos;s dashboard will remind them to renew as it nears, and the account locks automatically
                 on that date unless payment is renewed in time.
@@ -718,7 +729,7 @@ export default function SuperAdminAccountsPage() {
               <Select id="grant-plan" value={planTier} onChange={(e) => setPlanTier(e.target.value as PlanTier)}>
                 {PLANS.map((p) => (
                   <option key={p.tier} value={p.tier}>
-                    {p.name} — {formatPlanPrice(p.price)}/month
+                    {p.name} — {formatPlanPrice(p.price)}/month · {formatPlanPrice(annualPrice(p.price))}/year
                   </option>
                 ))}
               </Select>
@@ -732,18 +743,23 @@ export default function SuperAdminAccountsPage() {
                 onChange={(e) => setApproveMonths(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
               />
               <p className="text-xs text-muted-foreground">
-                {formatPlanPrice(getPlan(planTier).price)} per month · {approveMonths} month{approveMonths !== 1 ? "s" : ""} = UGX{" "}
+                {formatPlanPrice(getPlan(planTier).price)} per month · {formatPlanPrice(annualPrice(getPlan(planTier).price))} per year ·{" "}
+                {approveMonths} month{approveMonths !== 1 ? "s" : ""} = UGX{" "}
                 {(approveMonths * getPlan(planTier).price).toLocaleString()}
               </p>
               <p className="rounded-md bg-muted/30 p-2 text-xs text-muted-foreground">
                 Access will be extended to{" "}
                 <span className="font-medium text-foreground">
-                  {new Date(
-                    (selected.organizations?.access_ends_at && !displayStatus(selected).includes("trial_expired")
-                      ? Math.max(new Date(selected.organizations.access_ends_at).getTime(), Date.now())
-                      : Date.now()) +
-                      approveMonths * 30.4375 * 86_400_000,
-                  ).toLocaleDateString()}
+                  {formatBillingDate(
+                    getPaidAccessEndsAt(
+                      approveMonths,
+                      new Date(
+                        selected.organizations?.access_ends_at && !displayStatus(selected).includes("trial_expired")
+                          ? Math.max(new Date(selected.organizations.access_ends_at).getTime(), Date.now())
+                          : Date.now(),
+                      ),
+                    ),
+                  )}
                 </span>
                 . The owner&apos;s dashboard will remind them to renew as it nears, and the account locks automatically on
                 that date if payment isn&apos;t made in time.

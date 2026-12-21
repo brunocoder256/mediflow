@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { cachedFetch } from "@/lib/offline/cached-fetch";
+import { useSessionContext } from "@/hooks/session-context";
 import { NAV_PERMISSION_MAP } from "@/lib/permissions-catalog";
 import {
   AlertTriangle,
@@ -23,12 +23,6 @@ import {
 interface TodayWorkspaceProps {
   data: any;
   pendingCount: number;
-}
-
-interface MeResponse {
-  id?: string;
-  permissions?: string[];
-  roles?: string[];
 }
 
 interface Task {
@@ -78,26 +72,15 @@ const focusLabel: Record<Focus, string> = {
 };
 
 export function TodayWorkspace({ data, pendingCount }: TodayWorkspaceProps) {
-  const [permissions, setPermissions] = React.useState<string[] | null>(null);
-  const [roles, setRoles] = React.useState<string[]>([]);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const me = await cachedFetch<MeResponse>("/api/me");
-        if (!cancelled) {
-          setPermissions(me.permissions ?? []);
-          setRoles(me.roles ?? []);
-        }
-      } catch {
-        if (!cancelled) setPermissions([]);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const { me, loading } = useSessionContext();
+  const permissions = React.useMemo(
+    () => (loading ? null : me && Array.isArray(me.permissions) ? me.permissions : []),
+    [loading, me],
+  );
+  const roles = React.useMemo(
+    () => (me && Array.isArray(me.roles) ? me.roles : []),
+    [me],
+  );
 
   const focus = React.useMemo(() => focusFor(permissions, roles), [permissions, roles]);
 

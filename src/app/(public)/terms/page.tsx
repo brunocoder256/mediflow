@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Container } from "@/components/site/container";
+import { PLANS, annualPrice, formatPlanPrice } from "@/lib/plans";
 import { buildMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = buildMetadata({
@@ -8,6 +9,11 @@ export const metadata: Metadata = buildMetadata({
   description: "Terms of service for using the MediFlow IQ pharmacy management system.",
   path: "/terms",
 });
+
+const PLAN_TERMS = PLANS.map(
+  (plan) =>
+    `${plan.name} at ${formatPlanPrice(plan.price)} per month or ${formatPlanPrice(annualPrice(plan.price))} per year`,
+).join("; ");
 
 const SECTIONS = [
   {
@@ -20,7 +26,7 @@ const SECTIONS = [
   },
   {
     title: "3. Account activation & payment",
-    body: "MediFlow IQ is offered on three monthly plans: Starter at UGX 20,000 (drug shops), Pharmacy Pro at UGX 50,000 (retail pharmacies) and Enterprise at UGX 100,000 (chains and wholesalers). Every plan currently includes the full system, and higher plans build on the ones below. Account activation is subject to payment confirmation and administrator approval. Paying for a month activates your account for that month; continued access is subject to the current billing arrangement agreed with the MediFlow IQ team.",
+    body: `MediFlow IQ is offered on three plans: ${PLAN_TERMS}. Every plan currently includes the full system, and higher plans build on the ones below. New accounts are free until the MediFlow IQ billing cycle on 01/01/2027, and billing recurs on the 1st of every month. You must settle your monthly or annual payment by that billing day to keep access; payment confirmation is handled by the MediFlow IQ team.`,
   },
   {
     title: "4. Your responsibilities",
@@ -67,7 +73,7 @@ export default function TermsPage() {
         <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl dark:text-white">
           Terms of Service
         </h1>
-        <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">Last updated: 2026</p>
+        <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">Last updated: 20 December 2026</p>
         <div className="mt-8 space-y-8">
           {SECTIONS.map((s) => (
             <div key={s.title}>

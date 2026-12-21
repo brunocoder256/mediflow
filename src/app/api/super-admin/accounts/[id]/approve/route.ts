@@ -3,6 +3,7 @@ import { sanitizeError } from '@/lib/security';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { isSuperAdmin, superAdminProfileId, platformAudit } from '@/lib/super-admin';
+import { daysUntil, formatBillingDate, getTrialEndsAt } from '@/lib/billing';
 
 function tempPassword(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(5));
@@ -66,15 +67,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       throw new Error(msg);
     };
 
-    // Trial defaults from platform settings (new accounts get a free trial).
-    let trialDays = 3;
-    try {
-      const { data: ps } = await admin.from('platform_settings').select('trial_days').eq('id', 1).maybeSingle();
-      if (ps?.trial_days) trialDays = ps.trial_days;
-    } catch {
-      /* keep default */
-    }
-    const trialEndsAt = new Date(Date.now() + trialDays * 86_400_000).toISOString();
+    const trialEndsAtDate = getTrialEndsAt(now);
+    const trialEndsAt = trialEndsAtDate.toISOString();
+    const trialDays = daysUntil(trialEndsAtDate, now);
+    const billingCycle = formatBillingDate(trialEndsAtDate);
 
     // 1) Organization (the client account)
     const { data: org, error: orgErr } = await admin
@@ -173,13 +169,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         entityType: 'registrations',
         entityId: reg.id,
         oldValues: { status: 'pending' },
-        newValues: { status: 'active', organization_id: org.id, approved_at: now, business_name: reg.business_name },
+        newValues: { status: 'active', organization_id: org.id, approved_at: now, business_name: reg.business_name, trial_ends_at: trialEndsAt, billing_cycle: billingCycle },
       });
     }
 
     return NextResponse.json({
       ok: true,
-      account: { reference: reg.reference, organization_id: org.id, status: 'active', plan: 'trial', plan_tier: 'drugshop', trial_ends_at: trialEndsAt },
+      account: { reference: reg.reference, organization_id: org.id, status: 'active', plan: 'trial', plan_tier: 'drugshop', trial_ends_at: trialEndsAt, billing_cycle: billingCycle },
       trial_days: trialDays,
       login,
     });

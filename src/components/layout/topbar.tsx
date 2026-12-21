@@ -1,14 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  fetchForSession,
-  getActiveIdentity,
-  getIdentityScope,
-  getSessionGeneration,
-  isIdentityCurrent,
-} from "@/lib/offline/identity";
+import { getActiveIdentity, getIdentityScope } from "@/lib/offline/identity";
 import { performLogout } from "@/lib/logout";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -20,7 +14,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { cacheGate, readCachedGate, type TrialGate } from "@/lib/trial-utils";
+import { readCachedGate } from "@/lib/trial-utils";
+import { useSessionContext } from "@/hooks/session-context";
 import { ThemeToggle } from "./theme-toggle";
 import { NotificationsMenu } from "./notifications-menu";
 import { UpgradeMenu } from "./upgrade-menu";
@@ -60,38 +55,15 @@ export function Topbar({ onMenuClick, title, children, onOpenCommandPalette }: T
     avatar: identity?.avatar_url || "",
   });
   const { isOnline, wasOffline } = useOnlineStatus();
-  const { branches, currentBranchId, defaultBranchId, setCurrentBranch } = useBranch();
-  const [gate, setGate] = useState<TrialGate | null>(() => readCachedGate(identityScope));
+  const { branches, currentBranchId, setCurrentBranch } = useBranch();
+  const { gate: sessionGate, refresh: refreshSession } = useSessionContext();
+  const cachedGate = useMemo(() => readCachedGate(identityScope), [identityScope]);
+  const gate = sessionGate ?? cachedGate;
   const { country, countryCode } = useRegion();
   const t = useT();
 
   const currentBranch = branches.find((b) => b.id === currentBranchId) ?? null;
   const planTier = gate?.plan_tier ?? "starter";
-
-  const loadGate = useCallback(async () => {
-    if (!identity || !identityScope) return;
-    const generation = getSessionGeneration();
-    try {
-      const res = await fetchForSession("/api/trial", { cache: "no-store" }, generation);
-      if (!res.ok) return;
-      const data = await res.json();
-      if (
-        data &&
-        !data.error &&
-        data.organization_id === identity.organization_id &&
-        isIdentityCurrent(identityScope, generation)
-      ) {
-        setGate(data);
-        cacheGate(data, identityScope);
-      }
-    } catch {
-      return;
-    }
-  }, [identity, identityScope]);
-
-  useEffect(() => {
-    void loadGate();
-  }, [loadGate]);
 
   const handleLogout = async () => {
     try {
@@ -135,7 +107,7 @@ export function Topbar({ onMenuClick, title, children, onOpenCommandPalette }: T
           <UpgradeMenu
             planTier={planTier}
             gate={gate}
-            onGateRefresh={loadGate}
+            onGateRefresh={refreshSession}
           />
         </div>
 

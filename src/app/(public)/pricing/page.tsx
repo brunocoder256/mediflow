@@ -6,22 +6,25 @@ import { PricingTable } from "@/components/site/pricing-card";
 import { Reveal } from "@/components/site/reveal";
 import { FaqAccordion } from "@/components/site/faq-accordion";
 import { buildMetadata, JsonLd } from "@/lib/seo";
-import { PLANS, MIN_PLAN_PRICE, formatPlanPrice } from "@/lib/plans";
+import { PLANS, MIN_PLAN_PRICE, annualPrice, formatPlanPrice } from "@/lib/plans";
 import { Check } from "lucide-react";
+
+const PRICE_SUMMARY = PLANS.map(
+  (plan) =>
+    `${plan.name} at ${formatPlanPrice(plan.price)} per month or ${formatPlanPrice(annualPrice(plan.price))} per year`,
+).join("; ");
 
 export const metadata: Metadata = buildMetadata({
   title: "Pricing",
-  description:
-    "MediFlow IQ plans start at UGX 20,000 per month — Starter for drug shops, Pharmacy Pro for retail pharmacies and Enterprise for chains. Full system access on every plan, no hidden fees.",
+  description: `MediFlow IQ plans: ${PRICE_SUMMARY}. Full system access on every plan, no hidden fees.`,
   path: "/pricing",
-  keywords: ["pharmacy software pricing", "MediFlow IQ cost", "UGX 20000 pharmacy system", "pharmacy management pricing Uganda"],
+  keywords: ["pharmacy software pricing", "MediFlow IQ cost", "UGX 40000 pharmacy system", "pharmacy management pricing Uganda"],
 });
 
 const FAQ_PRICING = [
   {
     question: "How much does MediFlow IQ cost?",
-    answer:
-      "MediFlow IQ has three plans: Starter at UGX 20,000 per month for drug shops, Pharmacy Pro at UGX 50,000 per month for retail pharmacies, and Enterprise at UGX 100,000 per month for chains and wholesalers.",
+    answer: `MediFlow IQ has three plans: ${PRICE_SUMMARY}. Annual payments are calculated as 12 monthly payments.`,
   },
   {
     question: "What is the difference between the plans?",
@@ -36,7 +39,7 @@ const FAQ_PRICING = [
   {
     question: "How is payment handled?",
     answer:
-      "After you create your account, a MediFlow IQ administrator verifies your payment and activates your account. Payment details are shared during the registration process.",
+      "New accounts are free until the MediFlow IQ billing cycle on 01/01/2027, then on the 1st of every month. Settle your monthly or annual payment by that billing day; a MediFlow IQ administrator verifies payment and keeps your account active.",
   },
   {
     question: "Can I change my plan later?",

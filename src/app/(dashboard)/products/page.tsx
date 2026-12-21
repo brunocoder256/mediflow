@@ -20,6 +20,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Plus, Search, Eye, Edit, Trash2, Upload, Download, Barcode, Package, AlertTriangle, Clock, Shield, FileText, TrendingUp, Layers, ShoppingCart, Truck, History, Users, Filter, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { productTypes, dosageForms, strengthUnits, routes, classifications, sellingUnits } from "@/lib/validations/products";
 import { readUserContext } from "@/lib/offline/user-context";
+import { useSessionContext } from "@/hooks/session-context";
 import { rankProducts, matchesProduct, type PosSearchable } from "@/lib/pos-search";
 import { daysUntilExpiry, formatExpiryDate, EXPIRY_CORRECTION_PERMISSION } from "@/lib/batch-expiry";
 import { BatchExpiryCorrectionDialog, type ExpiryBatch } from "@/components/products/batch-expiry-correction-dialog";
@@ -69,6 +70,7 @@ function BatchExpiryBadge({expiryDate}:{expiryDate:string}){
 
 export default function ProductsPage(){
   const { isOnline } = useOnlineStatus();
+  const { me } = useSessionContext();
   const pendingProducts = usePendingProducts();
   const [allProducts,setAllProducts]=React.useState<ProductRow[]>([]);
   const [loading,setLoading]=React.useState(true);
@@ -203,27 +205,13 @@ const [importing,setImporting]=React.useState(false);
     [mergedProducts, page, perPage]
   );
 
-  // Permissions check (simple)
+  // Permissions check from the shared session payload
   React.useEffect(()=>{
-    (async()=>{
-      try{ const {createBrowserClient}=await import("@/lib/supabase/client"); const sb=createBrowserClient();
-        const {data:u}=await sb.auth.getUser(); if(!u.user) return;
-        const {data:profile}=await (sb.from("profiles") as any).select("id").eq("auth_user_id", u.user.id).single();
-        if(!profile) return;
-        const {data:roles}=await (sb.from("user_roles") as any).select("role_id, roles(name)").eq("user_id", profile.id);
-        const isManager=(roles??[]).some((r:any)=>["Owner","Administrator","Manager"].includes(r.roles?.name));
-        setCanViewCost(isManager);
-      }catch{}
-      try{
-        const res=await fetch("/api/me");
-        if(res.ok){
-          const me:any=await res.json();
-          const perms:string[]=Array.isArray(me.permissions)?me.permissions:[];
-          setCanCorrectExpiry(perms.includes(EXPIRY_CORRECTION_PERMISSION));
-        }
-      }catch{}
-    })();
-  },[]);
+    const roles = Array.isArray(me?.roles) ? me.roles : [];
+    setCanViewCost(roles.some((role) => ["Owner","Administrator","Manager"].includes(String(role))));
+    const perms = Array.isArray(me?.permissions) ? me.permissions : [];
+    setCanCorrectExpiry(perms.includes(EXPIRY_CORRECTION_PERMISSION));
+  },[me]);
 
   // Load reference data
   React.useEffect(()=>{

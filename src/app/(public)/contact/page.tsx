@@ -113,7 +113,7 @@ export default function ContactPage() {
                     href="/auth/signup"
                     className="btn-lift inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-teal-800"
                   >
-                    Create Your Account
+                    Open Free Account
                     <ArrowRight className="h-4 w-4" />
                   </Link>
                   <Link

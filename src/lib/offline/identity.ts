@@ -158,7 +158,11 @@ export async function fetchForSession(
   const requestUrl = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
   if (
     activeMode === "offline" &&
-    !(allowOfflineIdentityVerification && method === "GET" && requestUrl.startsWith("/api/me"))
+    !(
+      allowOfflineIdentityVerification &&
+      method === "GET" &&
+      (requestUrl.startsWith("/api/me") || requestUrl.startsWith("/api/session-context"))
+    )
   ) {
     throw new Error("A live, server-verified session is required for this request.");
   }
@@ -189,7 +193,7 @@ export async function fetchVerifiedIdentity(
   expectedGeneration: number,
 ): Promise<SessionIdentity> {
   const response = await fetchForSession(
-    `/api/me?identity_check=${encodeURIComponent(crypto.randomUUID())}`,
+    `/api/session-context?identity_check=${encodeURIComponent(crypto.randomUUID())}`,
     { cache: "no-store", headers: { Accept: "application/json" } },
     expectedGeneration,
     true,
@@ -197,7 +201,8 @@ export async function fetchVerifiedIdentity(
   if (!response.ok) throw new Error(`Could not verify account identity (${response.status}).`);
   const payload = await response.json() as Record<string, unknown>;
   if (!isSessionGenerationCurrent(expectedGeneration)) throw new StaleSessionError();
-  const identity = normalizeIdentity(payload);
+  const me = payload.me && typeof payload.me === "object" ? payload.me : payload;
+  const identity = normalizeIdentity(me);
   if (!identity || identity.auth_user_id !== expectedAuthUserId) {
     throw new Error("The server returned an identity that does not match the active Supabase session.");
   }

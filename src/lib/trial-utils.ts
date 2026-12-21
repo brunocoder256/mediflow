@@ -18,6 +18,7 @@ export type TrialGate = {
   blocked: boolean;
   reason: string | null;
   trial_ends_at: string | null;
+  billing_cycle?: string | null;
   paid_cycles: number;
   access_ends_at: string | null;
   trial_days: number;

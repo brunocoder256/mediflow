@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { registrationSchema, type RegistrationInput } from "@/lib/validations/auth";
-import { PLANS, getPlan, formatPlanPrice } from "@/lib/plans";
+import { PLANS, getPlan, formatPlanPrice, annualPrice } from "@/lib/plans";
+import { formatBillingDate } from "@/lib/billing";
 import { COUNTRIES } from "@/lib/regions";
 import { CountryFlag } from "@/components/ui/country-flag";
 import { availableLanguages } from "@/lib/i18n/config";
@@ -21,7 +22,7 @@ import { Eye, EyeOff } from "lucide-react";
 type Created = {
   reference: string;
   trial_ends_at: string;
-  trial_days: number;
+  billing_cycle: string;
   plan_tier: string;
 };
 
@@ -66,7 +67,7 @@ export default function SignupPage() {
       setCreated({
         reference: reg.reference,
         trial_ends_at: reg.trial_ends_at,
-        trial_days: reg.trial_days ?? 30,
+        billing_cycle: reg.billing_cycle ?? formatBillingDate(reg.trial_ends_at),
         plan_tier: reg.plan_tier ?? data.plan_tier,
       });
 
@@ -77,7 +78,7 @@ export default function SignupPage() {
         password: data.password,
       });
       if (!signInErr) {
-        toast({ title: "Welcome to MediFlow IQ!", description: "Your 30-day free trial has started.", variant: "success" });
+        toast({ title: "Welcome to MediFlow IQ!", description: "Your account is free until the next billing cycle.", variant: "success" });
         setTimeout(() => window.location.assign("/dashboard"), 1200);
       } else {
         toast({ title: "Account created!", description: "Sign in with your new password to continue.", variant: "success" });
@@ -107,7 +108,7 @@ export default function SignupPage() {
               </div>
               <CardTitle className="text-2xl">Your MediFlow IQ account is ready</CardTitle>
               <CardDescription>
-                Your {created.trial_days}-day free trial has started — your dashboard is loading.
+                Your account is free until the next billing cycle — your dashboard is loading.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 text-center">
@@ -117,17 +118,16 @@ export default function SignupPage() {
                   <p className="mt-1 font-mono text-lg font-bold text-[var(--primary)]">{created.reference}</p>
                 </div>
                 <div className="rounded-lg border bg-muted p-3">
-                  <p className="text-xs uppercase tracking-wide text-muted-foreground">Trial ends</p>
-                  <p className="mt-1 font-semibold">{new Date(created.trial_ends_at).toLocaleDateString()}</p>
+                  <p className="text-xs uppercase tracking-wide text-muted-foreground">Billing cycle</p>
+                  <p className="mt-1 font-semibold">{created.billing_cycle}</p>
                 </div>
               </div>
               <p className="text-sm text-muted-foreground">
-                After the free trial you&apos;ll complete your{" "}
-                <span className="font-semibold">
-                  {formatPlanPrice(getPlan(created.plan_tier).price)} / month
-                </span>{" "}
-                <span className="font-semibold">{getPlan(created.plan_tier).name}</span> payment and a MediFlow IQ
-                administrator will activate your account permanently.
+                Before {created.billing_cycle}, settle your{" "}
+                <span className="font-semibold">{getPlan(created.plan_tier).name}</span> payment:{" "}
+                <span className="font-semibold">{formatPlanPrice(getPlan(created.plan_tier).price)} / month</span> or{" "}
+                <span className="font-semibold">{formatPlanPrice(annualPrice(getPlan(created.plan_tier).price))} / year</span>.
+                A MediFlow IQ administrator will confirm your payment.
               </p>
               <Button onClick={() => window.location.assign("/dashboard")}>Go to Dashboard</Button>
             </CardContent>
@@ -143,7 +143,7 @@ export default function SignupPage() {
         <CardHeader className="text-center">
           <CardTitle className="text-2xl">Create your MediFlow IQ account</CardTitle>
           <CardDescription>
-            Get started with a <span className="font-semibold">30-day free trial</span> — no payment needed today.
+            Open a <span className="font-semibold">free MediFlow IQ account</span> — no payment needed today.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -209,6 +209,9 @@ export default function SignupPage() {
                       <span className="mt-1 block text-sm font-bold text-[var(--primary)]">
                         {formatPlanPrice(plan.price)}
                         <span className="text-xs font-normal text-muted-foreground"> / month</span>
+                      </span>
+                      <span className="mt-0.5 block text-xs font-medium text-muted-foreground">
+                        {formatPlanPrice(annualPrice(plan.price))} / year
                       </span>
                     </label>
                   );
@@ -375,7 +378,7 @@ export default function SignupPage() {
                   Creating your account...
                 </>
               ) : (
-                "Create Account"
+                "Open Free Account"
               )}
             </Button>
           </form>

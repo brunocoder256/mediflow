@@ -4,16 +4,11 @@ import * as React from "react";
 import { usePathname } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { cachedFetch } from "@/lib/offline/cached-fetch";
+import { useSessionContext } from "@/hooks/session-context";
 import { ArrowRight, Check, ClipboardCheck, Package, ShoppingCart, Users, X, type LucideIcon } from "lucide-react";
 
 interface OnboardingChecklistProps {
   data: any;
-}
-
-interface MeResponse {
-  id?: string;
-  permissions?: string[];
 }
 
 interface SetupStep {
@@ -62,8 +57,8 @@ function readState(key: string, fallback: ChecklistState): ChecklistState {
 
 export function OnboardingChecklist({ data }: OnboardingChecklistProps) {
   const pathname = usePathname();
-  const [me, setMe] = React.useState<MeResponse | null>(null);
-  const [meLoaded, setMeLoaded] = React.useState(false);
+  const { me, loading: sessionLoading } = useSessionContext();
+  const meLoaded = !sessionLoading;
   const [ready, setReady] = React.useState(false);
   const [state, setState] = React.useState<ChecklistState>({ completed: {}, dismissed: false });
 
@@ -72,23 +67,6 @@ export function OnboardingChecklist({ data }: OnboardingChecklistProps) {
     [data],
   );
   const storageKey = React.useMemo(() => `mediflow:onboarding:v1:${me?.id ?? "anonymous"}`, [me?.id]);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const response = await cachedFetch<MeResponse>("/api/me");
-        if (!cancelled) setMe(response);
-      } catch {
-        if (!cancelled) setMe({});
-      } finally {
-        if (!cancelled) setMeLoaded(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   React.useEffect(() => {
     if (!meLoaded) return;

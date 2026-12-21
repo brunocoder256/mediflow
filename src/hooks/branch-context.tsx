@@ -2,16 +2,15 @@
 
 import * as React from "react";
 import {
-  fetchForSession,
   getActiveIdentity,
   getActiveIdentityMode,
   getIdentityScope,
   getSessionGeneration,
   isIdentityCurrent,
   setVerifiedIdentity,
-  subscribeToIdentityChanges,
 } from "@/lib/offline/identity";
 import { readUserContext, writeUserContext } from "@/lib/offline/user-context";
+import { useSessionContext, type SessionMe } from "@/hooks/session-context";
 
 export type BranchOption = { id: string; name: string; code: string };
 
@@ -31,7 +30,15 @@ function branchStorageKey(identity: NonNullable<ReturnType<typeof getActiveIdent
   return `${STORAGE_PREFIX}${identity.user_id}:${identity.organization_id}`;
 }
 
+function normalizeBranch(value: unknown): BranchOption | null {
+  if (!value || typeof value !== "object") return null;
+  const branch = value as Record<string, unknown>;
+  if (typeof branch.id !== "string" || typeof branch.name !== "string") return null;
+  return { id: branch.id, name: branch.name, code: typeof branch.code === "string" ? branch.code : "" };
+}
+
 export function BranchProvider({ children }: { children: React.ReactNode }) {
+  const { me, loading: sessionLoading } = useSessionContext();
   const [branches, setBranches] = React.useState<BranchOption[]>([]);
   const [branchIds, setBranchIds] = React.useState<string[]>([]);
   const [defaultBranchId, setDefaultBranchId] = React.useState<string | null>(null);
@@ -39,7 +46,7 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = React.useState(true);
 
   React.useEffect(() => {
-    let active = true;
+    const active = true;
     const load = async () => {
       const identity = getActiveIdentity();
       const scope = getIdentityScope(identity);
@@ -54,7 +61,7 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
 
       const generation = getSessionGeneration();
       const key = branchStorageKey(identity);
-      const useLocal = getActiveIdentityMode() === "offline" || !navigator.onLine;
+      const useLocal = getActiveIdentityMode() === "offline" || !navigator.onLine || sessionLoading;
       try {
         let allowed: BranchOption[] = [];
         let ids = [...identity.branch_ids];
@@ -62,40 +69,49 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
 
         if (useLocal) {
           const context = readUserContext(identity);
-          allowed = (context?.branches ?? []).filter((branch) => ids.includes(branch.id));
+          allowed = (context?.branches ?? []).filter((branch) => ids.includes(branch.id)).map(normalizeBranch).filter((branch): branch is BranchOption => !!branch);
         } else {
-          const response = await fetchForSession("/api/me", { cache: "no-store" }, generation);
-          if (!response.ok) throw new Error(`Could not load branch access (${response.status}).`);
-          const me = await response.json();
+          const serverMe = me as SessionMe | null;
+          if (!serverMe) throw new Error("Could not load branch access.");
           if (
-            me?.auth_user_id !== identity.auth_user_id ||
-            me?.organization_id !== identity.organization_id ||
+            serverMe.auth_user_id !== identity.auth_user_id ||
+            serverMe.organization_id !== identity.organization_id ||
             !isIdentityCurrent(scope, generation)
           ) return;
 
-          const serverIds = Array.isArray(me.branch_ids)
-            ? me.branch_ids.filter((id: unknown): id is string => typeof id === "string")
+          const branchIds = Array.isArray(serverMe.branch_ids)
+            ? serverMe.branch_ids.filter((id: unknown): id is string => typeof id === "string")
             : [];
-          const serverIdentity = setVerifiedIdentity(me, identity.auth_user_id, generation);
+          const serverIdentity = setVerifiedIdentity(
+            { ...serverMe, branch_ids: branchIds, permissions: Array.isArray(serverMe.permissions) ? serverMe.permissions : [] },
+            identity.auth_user_id,
+            generation,
+          );
           if (!serverIdentity) return;
-          ids = serverIds;
-          allowed = Array.isArray(me.branches)
-            ? me.branches.filter((branch: BranchOption) => ids.includes(branch.id))
+          ids = branchIds;
+          allowed = Array.isArray(serverMe.branches)
+            ? serverMe.branches.map(normalizeBranch).filter((branch): branch is BranchOption => !!branch && ids.includes(branch.id))
             : [];
-          def = typeof me.default_branch_id === "string" && ids.includes(me.default_branch_id)
-            ? me.default_branch_id
+          def = typeof serverMe.default_branch_id === "string" && ids.includes(serverMe.default_branch_id)
+            ? serverMe.default_branch_id
             : ids[0] ?? null;
+          const organization = serverMe.organization && typeof serverMe.organization === "object"
+            ? serverMe.organization as Record<string, unknown>
+            : null;
+          const organizationSettings = serverMe.organization_settings && typeof serverMe.organization_settings === "object"
+            ? serverMe.organization_settings as Record<string, unknown>
+            : undefined;
           writeUserContext({
             full_name: serverIdentity.full_name ?? "",
             email: serverIdentity.email,
             branches: allowed,
             branch: def,
-            organization: me.organization ?? null,
-            organization_settings: me.organization_settings ?? undefined,
+            organization,
+            organization_settings: organizationSettings,
           }, serverIdentity, generation);
         }
 
-        if (!active || !isIdentityCurrent(getIdentityScope(getActiveIdentity()), generation)) return;
+        if (!isIdentityCurrent(getIdentityScope(getActiveIdentity()), generation)) return;
         const stored = window.localStorage.getItem(key);
         const selected = stored && ids.includes(stored) ? stored : def;
         setBranches(allowed);
@@ -103,11 +119,11 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
         setDefaultBranchId(def);
         setCurrentBranchId(selected);
       } catch {
-        if (!active || !isIdentityCurrent(scope, generation)) return;
-        if (getActiveIdentityMode() === "offline") {
+        if (!isIdentityCurrent(scope, generation)) return;
+        if (getActiveIdentityMode() === "offline" || sessionLoading) {
           const context = readUserContext(identity);
           const ids = [...identity.branch_ids];
-          const allowed = (context?.branches ?? []).filter((branch) => ids.includes(branch.id));
+          const allowed = (context?.branches ?? []).filter((branch) => ids.includes(branch.id)).map(normalizeBranch).filter((branch): branch is BranchOption => !!branch);
           const stored = window.localStorage.getItem(key);
           const fallback = stored && ids.includes(stored) ? stored : ids[0] ?? null;
           setBranches(allowed);
@@ -116,20 +132,12 @@ export function BranchProvider({ children }: { children: React.ReactNode }) {
           setCurrentBranchId(fallback);
         }
       } finally {
-        if (active && isIdentityCurrent(scope, generation)) setLoading(false);
+        if (isIdentityCurrent(scope, generation)) setLoading(false);
       }
     };
 
     void load();
-    const unsubscribe = subscribeToIdentityChanges(() => {
-      setLoading(true);
-      void load();
-    });
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, []);
+  }, [me, sessionLoading]);
 
   const setCurrentBranch = React.useCallback((id: string) => {
     const identity = getActiveIdentity();

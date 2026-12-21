@@ -81,7 +81,7 @@ export function SiteNavbar() {
             href="/auth/signup"
             className="btn-lift inline-flex items-center gap-1.5 rounded-md bg-teal-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-teal-800 hover:shadow-md hover:shadow-teal-700/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2"
           >
-            Create Account
+            Open Free Account
             <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
           </Link>
         </div>
@@ -121,7 +121,7 @@ export function SiteNavbar() {
                 href="/auth/signup"
                 className="inline-flex items-center justify-center rounded-md bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-teal-800"
               >
-                Create Account
+                Open Free Account
               </Link>
             </div>
           </nav>

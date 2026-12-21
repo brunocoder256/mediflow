@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Check, Sparkles } from "lucide-react";
 import { Reveal } from "./reveal";
-import { PLANS, formatPlanPrice, getPlan, type PlanDefinition } from "@/lib/plans";
+import { PLANS, annualPrice, formatPlanPrice, getPlan, type PlanDefinition } from "@/lib/plans";
 
 export function PricingTable() {
   return (
@@ -45,6 +45,9 @@ export function PricingCard({ plan }: { plan: PlanDefinition }) {
           </span>
           <span className="text-sm font-medium text-slate-500 dark:text-slate-400"> / month</span>
         </div>
+        <p className="mt-2 text-center text-sm font-medium text-slate-600 dark:text-slate-300">
+          {formatPlanPrice(annualPrice(plan.price))} / year
+        </p>
 
         {plan.inherits && (
           <p className="mt-8 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -70,7 +73,7 @@ export function PricingCard({ plan }: { plan: PlanDefinition }) {
               : "border border-teal-700 text-teal-700 hover:bg-teal-50 focus-visible:ring-teal-500 dark:border-teal-500 dark:text-teal-400 dark:hover:bg-teal-950/30"
           }`}
         >
-          Create Your Account
+          Open Free Account
         </Link>
       </div>
     </Reveal>

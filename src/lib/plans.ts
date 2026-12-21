@@ -28,7 +28,7 @@ export const PLANS: PlanDefinition[] = [
     tier: "starter",
     name: "Starter",
     audience: "For Drug Shops",
-    price: 20000,
+    price: 40000,
     tagline: "The everyday essentials for a single-counter drug shop.",
     features: [
       "Sales & POS with barcode scanning",
@@ -47,7 +47,7 @@ export const PLANS: PlanDefinition[] = [
     tier: "pro",
     name: "Pharmacy Pro",
     audience: "For Retail Pharmacies",
-    price: 50000,
+    price: 70000,
     tagline: "Run a full retail pharmacy from counter to back office.",
     recommended: true,
     inherits: "starter",
@@ -69,7 +69,7 @@ export const PLANS: PlanDefinition[] = [
     tier: "enterprise",
     name: "Enterprise",
     audience: "For Chains & Wholesalers",
-    price: 100000,
+    price: 200000,
     tagline: "Control multiple branches, teams and high volumes.",
     inherits: "pro",
     features: [
@@ -108,7 +108,17 @@ export function planPrice(tier: string | null | undefined): number {
   return getPlan(tier).price;
 }
 
-/** Format an integer UGX amount with thousands separators (e.g. UGX 50,000). */
+/** Format an integer UGX amount with thousands separators (e.g. UGX 70,000). */
 export function formatPlanPrice(amount: number): string {
   return `UGX ${amount.toLocaleString("en-UG")}`;
+}
+
+export const ANNUAL_PAYMENT_MONTHS = 12;
+
+export function annualPrice(monthlyPrice: number): number {
+  return monthlyPrice * ANNUAL_PAYMENT_MONTHS;
+}
+
+export function planAnnualPrice(tier: string | null | undefined): number {
+  return annualPrice(planPrice(tier));
 }

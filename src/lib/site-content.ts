@@ -1,25 +1,30 @@
 import type { FaqItem } from "@/components/site/faq-accordion";
+import { PLANS, annualPrice, formatPlanPrice } from "@/lib/plans";
+
+const PRICE_SUMMARY = PLANS.map(
+  (plan) =>
+    `${plan.name} at ${formatPlanPrice(plan.price)} per month or ${formatPlanPrice(annualPrice(plan.price))} per year`,
+).join("; ");
 
 export const FAQ_ITEMS: FaqItem[] = [
   {
     question: "How much does MediFlow IQ cost?",
-    answer:
-      "MediFlow IQ has three plans — Starter at UGX 20,000 per month for drug shops, Pharmacy Pro at UGX 50,000 per month for retail pharmacies, and Enterprise at UGX 100,000 per month for chains and wholesalers. Every plan currently unlocks the full system, with no hidden fees.",
+    answer: `${PRICE_SUMMARY}. Annual payments are calculated as 12 monthly payments. Every plan currently unlocks the full system, with no hidden fees.`,
   },
   {
     question: "Is there a free trial?",
     answer:
-      "Currently, MediFlow IQ uses an account registration and approval process rather than an automatic free trial. Submit your pharmacy details, complete the payment process and wait for administrator approval.",
+      "You can open a free MediFlow IQ account with no payment needed today. Your account is free until the billing cycle on 01/01/2027, then on the 1st of every month. Settle your payment by that billing day to keep using the system.",
   },
   {
     question: "How do I create an account?",
     answer:
-      "Click Create Your Account, submit your pharmacy details, complete the payment process and wait for administrator approval.",
+      "Click Open Free Account, submit your pharmacy details, and start using MediFlow IQ until the next billing cycle. Settle your monthly or annual payment by that billing day.",
   },
   {
     question: "When can I start using MediFlow IQ?",
     answer:
-      "Your account becomes active after payment verification and administrator approval.",
+      "Your account is ready as soon as it is opened and remains free until the billing cycle on 01/01/2027, then on the 1st of every month. Settle your payment by that date to avoid interruption.",
   },
   {
     question: "Can I use MediFlow IQ for multiple branches?",

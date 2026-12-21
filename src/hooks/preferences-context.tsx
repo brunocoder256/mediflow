@@ -25,6 +25,7 @@ import {
   getSessionGeneration,
   isIdentityCurrent,
 } from "@/lib/offline/identity";
+import { useSessionContext } from "@/hooks/session-context";
 import {
   formatCurrency as fmtCurrency,
   formatDate as fmtDate,
@@ -92,6 +93,7 @@ function mergeServerPreferences(server: UserPreferences, local: UserPreferences)
 }
 
 export function PreferencesProvider({ children }: { children: React.ReactNode }) {
+  const { me: sessionMe, preferences: sessionPreferences, loading: sessionLoading, refresh: refreshSession } = useSessionContext();
   const identity = getActiveIdentity();
   const identityScope = getIdentityScope(identity);
   const [preferences, setPreferences] = React.useState<UserPreferences>(
@@ -102,51 +104,55 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
   const prefsRef = React.useRef(preferences);
   prefsRef.current = preferences;
 
-  const refresh = React.useCallback(async () => {
-    if (!identity || !identityScope) return;
+  const applySession = React.useCallback(async () => {
+    if (!identity || !identityScope || sessionLoading) return;
     const generation = getSessionGeneration();
+    const me = sessionMe as Record<string, unknown> | null;
+    if (!me) return;
     try {
-      const res = await fetchForSession("/api/me", { cache: "no-store" }, generation);
-      if (!res.ok) return;
-      const me = await res.json();
       if (
-        me?.auth_user_id !== identity.auth_user_id ||
-        me?.organization_id !== identity.organization_id ||
+        me.auth_user_id !== identity.auth_user_id ||
+        me.organization_id !== identity.organization_id ||
         !isIdentityCurrent(identityScope, generation)
       ) return;
 
       const serverPrefs = normalizePreferences(
-        me?.preferences ?? {
-          language: me?.language,
-          timezone: me?.timezone,
-          date_format: me?.date_format,
-          number_format: me?.number_format,
-        },
+        sessionPreferences ?? normalizePreferences({
+          language: typeof me.language === "string" ? me.language : undefined,
+          timezone: typeof me.timezone === "string" ? me.timezone : null,
+          date_format: typeof me.date_format === "string" ? me.date_format : null,
+          number_format: typeof me.number_format === "string" ? me.number_format : null,
+        }),
       );
       const merged = mergeServerPreferences(serverPrefs, prefsRef.current);
       setPreferences(merged);
       writePreferences(merged, identityScope);
 
       setOrg({
-        countryCode: normalizeCountryCode(me?.country_code),
-        currency: me?.org_currency ?? null,
-        locale: me?.org_locale ?? null,
-        timezone: me?.org_timezone ?? null,
+        countryCode: normalizeCountryCode(me.country_code),
+        currency: typeof me.org_currency === "string" ? me.org_currency : null,
+        locale: typeof me.org_locale === "string" ? me.org_locale : null,
+        timezone: typeof me.org_timezone === "string" ? me.org_timezone : null,
       });
     } catch {
       /* non-blocking — keep cached values */
     }
-  }, [identity, identityScope]);
+  }, [identity, identityScope, sessionLoading, sessionMe, sessionPreferences]);
 
   React.useEffect(() => {
     let cancelled = false;
-    refresh().finally(() => {
-      if (!cancelled) setLoading(false);
+    void applySession().finally(() => {
+      if (!cancelled) setLoading(sessionLoading);
     });
     return () => {
       cancelled = true;
     };
-  }, [refresh]);
+  }, [applySession, sessionLoading]);
+
+  const refresh = React.useCallback(async () => {
+    if (!identity || !identityScope) return;
+    await refreshSession();
+  }, [identity, identityScope, refreshSession]);
 
   const updatePreferences = React.useCallback(
     async (patch: Partial<UserPreferences>): Promise<boolean> => {

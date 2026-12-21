@@ -33,14 +33,9 @@ import {
 import { usePendingSales, useMediflowSynced } from "@/lib/offline/pending-overlay";
 import { cachedFetch } from "@/lib/offline/cached-fetch";
 import { useOnlineStatus } from "@/hooks/use-online-status";
-import { cacheGate, readCachedGate, type TrialGate } from "@/lib/trial-utils";
-import {
-  fetchForSession,
-  getActiveIdentity,
-  getIdentityScope,
-  getSessionGeneration,
-  isIdentityCurrent,
-} from "@/lib/offline/identity";
+import { readCachedGate } from "@/lib/trial-utils";
+import { getActiveIdentity, getIdentityScope } from "@/lib/offline/identity";
+import { useSessionContext } from "@/hooks/session-context";
 import {
   Area,
   AreaChart,
@@ -88,7 +83,9 @@ export default function DashboardPage() {
   const [err, setErr] = React.useState<string | null>(null);
   const [viewingCached, setViewingCached] = React.useState(false);
   const [mounted, setMounted] = React.useState(false);
-  const [gate, setGate] = React.useState<TrialGate | null>(() => readCachedGate(identityScope));
+  const { gate: sessionGate, refresh: refreshSession } = useSessionContext();
+  const cachedGate = React.useMemo(() => readCachedGate(identityScope), [identityScope]);
+  const gate = sessionGate ?? cachedGate;
   const pendingSales = usePendingSales();
   const { isOnline } = useOnlineStatus();
 
@@ -131,30 +128,6 @@ export default function DashboardPage() {
       if (!opts?.silent) setLoading(false);
     }
   }, []);
-
-  const loadGate = React.useCallback(async () => {
-    if (!identity || !identityScope) return;
-    const generation = getSessionGeneration();
-    try {
-      const res = await fetchForSession("/api/trial", { cache: "no-store" }, generation);
-      if (!res.ok) return;
-      const data = await res.json();
-      if (
-        data &&
-        !data.error &&
-        data.organization_id === identity.organization_id &&
-        isIdentityCurrent(identityScope, generation)
-      ) {
-        setGate(data);
-        cacheGate(data, identityScope);
-      }
-    } catch {
-    }
-  }, [identity, identityScope]);
-
-  React.useEffect(() => {
-    void loadGate();
-  }, [loadGate]);
 
   React.useEffect(() => {
     setMounted(true);
@@ -317,7 +290,7 @@ export default function DashboardPage() {
                 <UpgradeMenu
                   planTier={planTier}
                   gate={gate}
-                  onGateRefresh={loadGate}
+                  onGateRefresh={refreshSession}
                 />
               </span>
             </span>

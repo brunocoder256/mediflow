@@ -1,12 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { createBrowserClient } from "@/lib/supabase/client";
 import { performLogout } from "@/lib/logout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Hourglass, Phone, LogOut, RefreshCw, Loader2 } from "lucide-react";
-import { getPlan, formatPlanPrice } from "@/lib/plans";
+import { annualPrice, getPlan, formatPlanPrice } from "@/lib/plans";
+import { formatBillingDate } from "@/lib/billing";
 
 type Gate = {
   organization_id: string | null;
@@ -15,6 +15,7 @@ type Gate = {
   plan: string;
   plan_tier: string;
   trial_ends_at: string | null;
+  billing_cycle?: string | null;
   trial_days: number;
   contact_phone_1: string;
   contact_phone_2: string;
@@ -41,8 +42,8 @@ export default function TrialExpiredPage() {
   React.useEffect(() => {
     load();
     // Keep listening for the Super Admin's approval while this screen is open —
-    // the moment the account is activated the app reloads on its own.
-    const t = setInterval(load, 8000);
+    // use a low-frequency poll to avoid unnecessary Supabase egress.
+    const t = setInterval(load, 30_000);
     return () => clearInterval(t);
   }, [load]);
 
@@ -65,16 +66,12 @@ export default function TrialExpiredPage() {
   };
 
   const recheck = async () => {
-    const supabase = createBrowserClient();
-    const { data } = await (supabase as any).rpc("get_my_access_status");
-    if (data && !data.blocked && data.status === "active") {
-      window.location.assign("/dashboard");
-    } else {
-      await load();
-    }
+    setLoading(true);
+    await load();
   };
 
   const awaitingApproval = gate?.status === "trial_expired";
+  const billingCycle = gate?.billing_cycle || formatBillingDate(gate?.trial_ends_at);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4">
@@ -83,9 +80,10 @@ export default function TrialExpiredPage() {
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-100 text-amber-700">
             <Hourglass className="h-7 w-7" />
           </div>
-          <h1 className="mt-4 text-2xl font-bold">{awaitingApproval ? "Free trial complete" : "Account paused"}</h1>
+          <h1 className="mt-4 text-2xl font-bold">{awaitingApproval ? "Billing cycle reached" : "Account paused"}</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            {gate?.organization_name ?? "This account"}&apos;s {gate?.trial_days ?? 30}-day free trial is finished. Choose a plan to keep working.
+            {gate?.organization_name ?? "This account"}&apos;s free access ended on {billingCycle}. Settle your
+            payment to keep working.
           </p>
 
           <div className="mt-5 rounded-md border bg-muted/20 p-4 text-left text-sm">
@@ -99,7 +97,7 @@ export default function TrialExpiredPage() {
             <p className="mt-2 text-muted-foreground">
               {awaitingApproval ? (
                 <>
-                  To keep using MediFlow IQ, finish your monthly payment with MediFlow IQ. Your dashboard will{" "}
+                  To keep using MediFlow IQ, finish your monthly or annual payment with MediFlow IQ. Your dashboard will{" "}
                   <span className="font-medium text-foreground">reload automatically</span> once your plan is confirmed.
                 </>
               ) : (
@@ -120,7 +118,10 @@ export default function TrialExpiredPage() {
                 </a>
               </li>
             </ul>
-            <p className="mt-3 text-xs text-muted-foreground">MediFlow IQ · Pharmacy Management System · {getPlan(gate?.plan_tier).name} · {formatPlanPrice(getPlan(gate?.plan_tier).price)}/month</p>
+            <p className="mt-3 text-xs text-muted-foreground">
+              MediFlow IQ · Pharmacy Management System · {getPlan(gate?.plan_tier).name} · {formatPlanPrice(getPlan(gate?.plan_tier).price)}/month
+              {" · "}{formatPlanPrice(annualPrice(getPlan(gate?.plan_tier).price))}/year
+            </p>
           </div>
 
           <div className="mt-6 flex flex-col gap-2">

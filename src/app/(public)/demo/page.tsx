@@ -46,7 +46,7 @@ export default function DemoPage() {
                 href="/auth/signup"
                 className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-6 py-3.5 text-sm font-semibold text-slate-700 transition-colors hover:border-teal-300 hover:bg-teal-50/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
               >
-                Create Your Account
+                Open Free Account
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </div>

@@ -5,12 +5,13 @@ import { sanitizeError } from '@/lib/security';
 import { getPlan } from '@/lib/plans';
 import { normalizeCountryCode, getCountry, DEFAULT_COUNTRY_CODE } from '@/lib/regions';
 import { normalizeLanguage } from '@/lib/i18n/config';
+import { daysUntil, formatBillingDate, getTrialEndsAt } from '@/lib/billing';
 
 /** Platform-scope organization used for audit log entries (matches register_account RPC). */
 const PLATFORM_ORG = 'f0eebc99-9c0b-4ef8-bb6d-6bb9bd380a00';
 
 /**
- * Public: instantly create a MediFlow account with a 30-day free trial.
+ * Public: instantly create a MediFlow account with free access until the next billing cycle.
  * Creates the auth user (with the owner's own password), organization, branch,
  * owner role + profile, and a registration row so the Super Admin can see the
  * account is on trial and approve/suspend it later. The client signs the new
@@ -74,15 +75,10 @@ export async function POST(req: Request) {
       throw new Error(msg);
     };
 
-    // Trial defaults from platform settings (30-day free trial for new accounts).
-    let trialDays = 30;
-    try {
-      const { data: ps } = await admin.from('platform_settings').select('trial_days').eq('id', 1).maybeSingle();
-      if (ps?.trial_days) trialDays = ps.trial_days;
-    } catch {
-      /* keep default */
-    }
-    const trialEndsAt = new Date(Date.now() + trialDays * 86_400_000).toISOString();
+    const trialEndsAtDate = getTrialEndsAt(now);
+    const trialEndsAt = trialEndsAtDate.toISOString();
+    const trialDays = daysUntil(trialEndsAtDate, now);
+    const billingCycle = formatBillingDate(trialEndsAtDate);
 
     // Sequential, human-friendly reference (keeps the MF-00001 format).
     const { count } = await admin.from('registrations').select('id', { count: 'exact', head: true });
@@ -213,6 +209,7 @@ export async function POST(req: Request) {
         plan: 'trial',
         plan_tier: plan.tier,
         trial_ends_at: trialEndsAt,
+        billing_cycle: billingCycle,
       },
       branch_id: null,
     });
@@ -229,6 +226,7 @@ export async function POST(req: Request) {
           plan_name: plan.name,
           plan_price: plan.price,
           trial_ends_at: trialEndsAt,
+          billing_cycle: billingCycle,
           trial_days: trialDays,
           email,
         },

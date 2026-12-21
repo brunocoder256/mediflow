@@ -6,6 +6,7 @@ import { Topbar } from "@/components/layout/topbar";
 import { MobileNav } from "@/components/layout/mobile-nav";
 import { BranchProvider } from "@/hooks/branch-context";
 import { PreferencesProvider } from "@/hooks/preferences-context";
+import { SessionContextProvider } from "@/hooks/session-context";
 import { ConfirmProvider } from "@/hooks/use-confirm";
 import { PwaRuntime } from "@/components/layout/pwa-runtime";
 import { PushOptInBanner } from "@/components/layout/push-opt-in-banner";
@@ -235,22 +236,24 @@ export default function DashboardShell({ children }: { children: React.ReactNode
   }
 
   return (
-    <BranchProvider key={identityKey}>
-      <PreferencesProvider key={identityKey}>
-        <ConfirmProvider>
-          <PwaRuntime />
-          <PushOptInBanner />
-          <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen} />
-          <div className="flex h-screen overflow-hidden bg-background">
-            <Sidebar collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
-            <MobileNav open={mobileNavOpen} onOpenChange={setMobileNavOpen} />
-            <div className="flex flex-1 flex-col overflow-hidden">
-              <Topbar onMenuClick={() => setMobileNavOpen(true)} onOpenCommandPalette={() => setCommandPaletteOpen(true)} />
-              <main className="flex-1 overflow-y-auto p-4 lg:p-6">{children}</main>
+    <SessionContextProvider key={identityKey}>
+      <BranchProvider key={identityKey}>
+        <PreferencesProvider key={identityKey}>
+          <ConfirmProvider>
+            <PwaRuntime />
+            <PushOptInBanner />
+            <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen} />
+            <div className="flex h-screen overflow-hidden bg-background">
+              <Sidebar collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
+              <MobileNav open={mobileNavOpen} onOpenChange={setMobileNavOpen} />
+              <div className="flex flex-1 flex-col overflow-hidden">
+                <Topbar onMenuClick={() => setMobileNavOpen(true)} onOpenCommandPalette={() => setCommandPaletteOpen(true)} />
+                <main className="flex-1 overflow-y-auto p-4 lg:p-6">{children}</main>
+              </div>
             </div>
-          </div>
-        </ConfirmProvider>
-      </PreferencesProvider>
-    </BranchProvider>
+          </ConfirmProvider>
+        </PreferencesProvider>
+      </BranchProvider>
+    </SessionContextProvider>
   );
 }

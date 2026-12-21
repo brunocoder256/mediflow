@@ -11,6 +11,7 @@ import { CtaSection } from "@/components/site/cta-section";
 import { Reveal } from "@/components/site/reveal";
 import { DashboardPreview } from "@/components/site/dashboard-preview";
 import { FAQ_ITEMS } from "@/lib/site-content";
+import { MIN_PLAN_PRICE, formatPlanPrice } from "@/lib/plans";
 import { buildMetadata, JsonLd } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 import {
@@ -39,7 +40,7 @@ import {
 export const metadata: Metadata = buildMetadata({
   title: "Pharmacy Management System for Drug Shops & Pharmacies",
   description:
-    "MediFlow IQ is a modern pharmacy management system for sales, inventory, purchasing, customers, suppliers, expenses and reports — with batch & expiry tracking, POS and offline mode. Plans from UGX 20,000/month.",
+    `MediFlow IQ is a modern pharmacy management system for sales, inventory, purchasing, customers, suppliers, expenses and reports — with batch & expiry tracking, POS and offline mode. Plans from ${formatPlanPrice(MIN_PLAN_PRICE)}/month.`,
   path: "/",
   keywords: [
     "pharmacy management system",

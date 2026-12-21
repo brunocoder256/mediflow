@@ -206,6 +206,7 @@ export async function cancelPurchase(purchaseId: string) {
 
 export async function receivePurchase(input: {
   purchase_order_id: string;
+  operation_id?: string;
   received_items: Array<{
     purchase_item_id: string;
     product_id: string;
@@ -218,247 +219,26 @@ export async function receivePurchase(input: {
     manufacturing_date?: string;
   }>;
 }) {
+  if (!Array.isArray(input.received_items) || input.received_items.length === 0) throw new Error('No items to receive');
   const sb: any = await getSB();
-  const profileId = await getProfileId();
-  const { purchase_order_id, received_items } = input;
-
-  if (!received_items || received_items.length === 0) throw new Error('No items to receive');
-  const po: any = await getOne('purchase_orders', purchase_order_id);
-  if (!po) throw new Error('Purchase order not found');
-  if (po.status === 'CANCELLED') throw new Error('Cannot receive cancelled purchase');
-  if (po.status === 'RECEIVED') throw new Error('Purchase already fully received');
-
-  // Fetch all purchase_items for this PO
-  const { data: allItems, error: itemsErr } = await sb.from('purchase_items').select('*').eq('purchase_order_id', purchase_order_id);
-  if (itemsErr) throw new Error(itemsErr.message);
-  const itemMap = new Map((allItems ?? []).map((it: any) => [it.id, it]));
-  // Validate each received entry
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const variances: any[] = [];
-  for (const ri of received_items) {
-    if (!ri.purchase_item_id || !itemMap.has(ri.purchase_item_id)) throw new Error(`Invalid purchase_item_id ${ri.purchase_item_id}`);
-    const pi: any = itemMap.get(ri.purchase_item_id);
-    if (pi.product_id !== ri.product_id) throw new Error(`Product mismatch for item ${ri.purchase_item_id}`);
-    if (!Number.isInteger(ri.quantity_received) || ri.quantity_received <= 0) throw new Error(`Invalid quantity for ${ri.batch_number}`);
-    if (!ri.batch_number || String(ri.batch_number).trim().length === 0) throw new Error('Batch number required');
-    if (String(ri.batch_number).length > 50) throw new Error('Batch number too long');
-    if (!ri.expiry_date) throw new Error(`Expiry required for batch ${ri.batch_number}`);
-    const exp = new Date(ri.expiry_date);
-    if (isNaN(exp.getTime())) throw new Error(`Invalid expiry date for batch ${ri.batch_number}`);
-    exp.setHours(0, 0, 0, 0);
-    if (exp <= today) throw new Error(`Batch ${ri.batch_number} is already expired (${ri.expiry_date})`);
-    // short-dated flag (<90 days)
-    const diffDays = Math.ceil((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-    if (diffDays < 30) {
-      variances.push({ batch: ri.batch_number, warning: `Short-dated: expires in ${diffDays} days`, expiry_date: ri.expiry_date });
-    }
-    if (ri.unit_cost < 0) throw new Error(`Invalid unit_cost for ${ri.batch_number}`);
-    // Over-receiving check per item cumulative
-    const already = Number(pi.quantity_received ?? 0);
-    const pendingSameItem = received_items.filter((x) => x.purchase_item_id === ri.purchase_item_id).reduce((s, x) => s + Number(x.quantity_received), 0);
-    // Avoid double counting in loop — we check total after grouping
-  }
-  // Group by purchase_item_id for cumulative check
-  const grouped: Record<string, number> = {};
-  for (const ri of received_items) grouped[ri.purchase_item_id] = (grouped[ri.purchase_item_id] ?? 0) + Number(ri.quantity_received);
-  for (const [pid, qty] of Object.entries(grouped)) {
-    const pi: any = itemMap.get(pid);
-    const newTotal = Number(pi.quantity_received ?? 0) + Number(qty);
-    if (newTotal > Number(pi.quantity_ordered)) {
-      const over = newTotal - Number(pi.quantity_ordered);
-      variances.push({ purchase_item_id: pid, over_received: over, ordered: pi.quantity_ordered, will_receive_total: newTotal, warning: `Over-receiving by ${over}` });
-      // Allow but log; if over > 20% of ordered, require attention — we still allow but flag
-    }
-    if (newTotal < 0) throw new Error('Negative quantity not allowed');
-  }
-
-  // Idempotency: check duplicate batch numbers for same PO/product to avoid double apply
-  // We will create batches one by one; if any batch_number already exists for same product/branch, Supabase will allow duplicate but we warn
-  const createdBatches: any[] = [];
-  const stockMovements: any[] = [];
-
-  for (const ri of received_items) {
-    const pi: any = itemMap.get(ri.purchase_item_id);
-    const selling = ri.selling_price != null ? Number(ri.selling_price) : Math.round(Number(ri.unit_cost) * 1.5 * 100) / 100;
-    const batchPayload: any = {
-      organization_id: po.organization_id,
-      branch_id: po.branch_id,
-      product_id: ri.product_id,
-      batch_number: String(ri.batch_number).trim(),
-      expiry_date: new Date(ri.expiry_date).toISOString().slice(0, 10),
-      purchase_price: Number(ri.unit_cost),
-      selling_price: selling,
-      quantity_received: Number(ri.quantity_received),
-      quantity_available: Number(ri.quantity_received),
-      received_at: new Date().toISOString().slice(0, 10),
-      supplier_id: ri.supplier_id || po.supplier_id,
-      purchase_item_id: ri.purchase_item_id,
-      is_active: true,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    if (ri.manufacturing_date) {
-      const m = new Date(ri.manufacturing_date);
-      if (!isNaN(m.getTime()) && m < new Date(ri.expiry_date)) {
-        // store if column exists — try, will fallback silently if missing
-        batchPayload.manufacturing_date = m.toISOString().slice(0, 10);
-      }
-    }
-    let batch: any = null;
-    const { data: b1, error: be1 } = await sb.from('product_batches').insert(batchPayload).select().single();
-    if (be1) {
-      const msg = be1.message || '';
-      if (/column.*manufacturing_date/i.test(msg)) {
-        delete batchPayload.manufacturing_date;
-        const { data: b2, error: be2 } = await sb.from('product_batches').insert(batchPayload).select().single();
-        if (be2) throw new Error(`Failed to create batch ${ri.batch_number}: ${be2.message}`);
-        batch = b2;
-      } else if (/duplicate|unique/i.test(msg)) {
-        throw new Error(`Duplicate batch ${ri.batch_number} for product`);
-      } else {
-        throw new Error(`Failed to create batch ${ri.batch_number}: ${be1.message}`);
-      }
-    } else {
-      batch = b1;
-    }
-    createdBatches.push(batch);
-
-    // stock movement per batch
-    const { error: movErr } = await sb.from('stock_movements').insert({
-      organization_id: po.organization_id,
-      branch_id: po.branch_id,
-      product_id: ri.product_id,
-      batch_id: batch.id,
-      movement_type: 'PURCHASE',
-      quantity: Number(ri.quantity_received),
-      reference_type: 'PURCHASE_ORDER',
-      reference_id: purchase_order_id,
-      unit_cost: Number(ri.unit_cost),
-      notes: `GRN PO ${po.purchase_number} batch ${ri.batch_number}`,
-      created_by: profileId,
-    });
-    if (movErr) throw new Error(`Failed to create movement for ${ri.batch_number}: ${movErr.message}`);
-    stockMovements.push({ batch_id: batch.id, quantity: ri.quantity_received });
-
-    // price history & supplier pricing
-    try {
-      // Update product default costs if this is latest? Do not overwrite historical but update current default for future reference
-      // Also record price_history if cost changed
-      const { data: prod } = await sb.from('products').select('default_purchase_cost, default_selling_price').eq('id', ri.product_id).single();
-      if (prod) {
-        if (Number(prod.default_purchase_cost) !== Number(ri.unit_cost)) {
-          await sb.from('price_history').insert({
-            organization_id: po.organization_id,
-            product_id: ri.product_id,
-            batch_id: batch.id,
-            field_name: 'purchase_price',
-            old_value: prod.default_purchase_cost != null ? String(prod.default_purchase_cost) : null,
-            new_value: String(ri.unit_cost),
-            changed_by: profileId,
-            reason: `Purchase ${po.purchase_number}`,
-            effective_date: new Date().toISOString().slice(0, 10),
-            created_at: new Date().toISOString(),
-          });
-          // Optionally update product default (preserve history, but update current)
-          await sb.from('products').update({ default_purchase_cost: ri.unit_cost, default_selling_price: selling, updated_at: new Date().toISOString() }).eq('id', ri.product_id);
-        }
-      }
-      // Upsert product_suppliers junction
-      const { data: ps } = await sb.from('product_suppliers').select('id').eq('product_id', ri.product_id).eq('supplier_id', ri.supplier_id || po.supplier_id).maybeSingle();
-      if (ps) {
-        await sb.from('product_suppliers').update({ last_purchase_price: ri.unit_cost, updated_at: new Date().toISOString() }).eq('id', ps.id);
-      } else {
-        // insert if table exists
-        await sb.from('product_suppliers').insert({
-          product_id: ri.product_id,
-          supplier_id: ri.supplier_id || po.supplier_id,
-          last_purchase_price: ri.unit_cost,
-          is_preferred: false,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        });
-      }
-    } catch (e) {
-      // non-critical, ignore supplier price history failures (table may not exist)
-    }
-  }
-
-  // Update purchase_items quantity_received incrementally
-  for (const [pid, qty] of Object.entries(grouped)) {
-    const pi: any = itemMap.get(pid);
-    const newQty = Number(pi.quantity_received ?? 0) + Number(qty);
-    const { error: updErr } = await sb.from('purchase_items').update({ quantity_received: newQty }).eq('id', pid);
-    if (updErr) throw new Error(`Failed to update item ${pid}: ${updErr.message}`);
-  }
-
-  // Create Goods Received Note (GRN) — authoritative document linking receipt to batches
-  let createdGRN: any = null;
-  try {
-    const totalQty = received_items.reduce((s, r) => s + Number(r.quantity_received), 0);
-    const totalVal = received_items.reduce((s, r) => s + Number(r.quantity_received) * Number(r.unit_cost), 0);
-    const grnPayload: any = {
-      organization_id: po.organization_id,
-      branch_id: po.branch_id,
-      purchase_order_id,
-      grn_number: `GRN-${new Date().toISOString().slice(0,10).replace(/-/g,'')}-${Math.random().toString(36).slice(2,6).toUpperCase()}`,
-      status: 'RECEIVED',
-      received_by: profileId,
-      received_at: new Date().toISOString(),
-      notes: `GRN for PO ${po.purchase_number}`,
-      total_quantity: totalQty,
-      total_value: totalVal,
-    };
-    // Try insert; trigger will overwrite grn_number with server sequence if column respects trigger
-    const { data: grn, error: grnErr } = await sb.from('goods_receipts').insert(grnPayload).select().single();
-    if (!grnErr && grn) {
-      createdGRN = grn;
-      const grnItems = received_items.map((ri, idx) => ({
-        goods_receipt_id: grn.id,
-        purchase_item_id: ri.purchase_item_id,
-        product_id: ri.product_id,
-        batch_id: createdBatches[idx]?.id ?? null,
-        quantity_received: Number(ri.quantity_received),
-        unit_cost: Number(ri.unit_cost),
-        batch_number: ri.batch_number,
-        expiry_date: new Date(ri.expiry_date).toISOString().slice(0,10),
-        amount: Number(ri.quantity_received) * Number(ri.unit_cost),
-      }));
-      await sb.from('goods_receipt_items').insert(grnItems);
-      // Also link stock_movements to GRN where possible (keep PO ref for traceability, add GRN ref in notes)
-    } else if (grnErr && !/does not exist|relation.*goods_receipts/i.test(grnErr.message)) {
-      // If table missing, silently skip (pre-migration env)
-      if (!/does not exist|relation/i.test(grnErr.message)) throw new Error(`GRN create failed: ${grnErr.message}`);
-    }
-  } catch (e) {
-    // Non-blocking — batches/movements already created; GRN is supplementary document
-    if ((e as any)?.message && !/does not exist|relation/i.test((e as any).message)) throw e as any;
-  }
-
-  // Re-fetch items to compute status
-  const { data: updatedItems } = await sb.from('purchase_items').select('quantity_ordered, quantity_received').eq('purchase_order_id', purchase_order_id);
-  let allReceived = true;
-  let anyReceived = false;
-  for (const it of (updatedItems ?? [])) {
-    if (Number(it.quantity_received) > 0) anyReceived = true;
-    if (Number(it.quantity_received) < Number(it.quantity_ordered)) allReceived = false;
-  }
-  let newStatus = po.status;
-  if (allReceived && anyReceived) newStatus = 'RECEIVED';
-  else if (anyReceived) newStatus = 'PARTIALLY_RECEIVED';
-  else newStatus = 'ORDERED';
-
-  const updatePO: any = { status: newStatus, updated_at: new Date().toISOString() };
-  if (anyReceived && !po.received_at) updatePO.received_at = new Date().toISOString();
-  // Do NOT overwrite total blindly; keep ordered total, but store received value in audit
-  const { data: updatedPO, error: poUpdErr } = await sb.from('purchase_orders').update(updatePO).eq('id', purchase_order_id).select().single();
-  if (poUpdErr) throw new Error(poUpdErr.message);
-
-  await createAuditLog('PURCHASE_RECEIVED', 'purchase_orders', purchase_order_id, po, { status: newStatus, variances, grn: createdGRN?.grn_number ?? null, batches: createdBatches.map((b) => b.batch_number), movements: stockMovements.length });
-
-  return { purchase: updatedPO, batches: createdBatches, variances, grn: createdGRN };
-}
-
-export async function getPurchases(params: { branch_id?: string; page?: number; perPage?: number; status?: string; supplier_id?: string; search?: string; date_from?: string; date_to?: string; product_id?: string }) {
+  const { data, error } = await sb.rpc('receive_purchase', {
+    p_purchase_order_id: input.purchase_order_id,
+    p_items: input.received_items.map((item) => ({
+      purchase_item_id: item.purchase_item_id,
+      product_id: item.product_id,
+      quantity_received: Number(item.quantity_received),
+      unit_cost: Number(item.unit_cost),
+      batch_number: String(item.batch_number ?? '').trim(),
+      expiry_date: item.expiry_date,
+      supplier_id: item.supplier_id,
+      selling_price: item.selling_price != null ? Number(item.selling_price) : null,
+      manufacturing_date: item.manufacturing_date ?? null,
+    })),
+    p_operation_id: input.operation_id?.trim() || null,
+  });
+  if (error) throw new Error(error.message);
+  return data as any;
+}export async function getPurchases(params: { branch_id?: string; page?: number; perPage?: number; status?: string; supplier_id?: string; search?: string; date_from?: string; date_to?: string; product_id?: string }) {
   const sb: any = await getSB();
   const { branch_id, page = 1, perPage = 20, status, supplier_id, search, date_from, date_to, product_id } = params;
   // Server-side: purchase_number ilike via PostgREST .ilike; supplier/product/batch handled via post-filter fallback

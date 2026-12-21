@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   createPurchase: vi.fn(),
+  receivePurchase: vi.fn(),
 }));
 
 vi.mock("@/lib/services/purchases", () => ({
   getPurchases: vi.fn(),
   getPurchaseById: vi.fn(),
   createPurchase: mocks.createPurchase,
-  receivePurchase: vi.fn(),
+  receivePurchase: mocks.receivePurchase,
   updatePurchaseStatus: vi.fn(),
   cancelPurchase: vi.fn(),
   getPurchaseKPIs: vi.fn(),
@@ -103,5 +104,53 @@ describe("POST /api/purchases", () => {
 
     expect(response.status).toBe(400);
     expect(mocks.createPurchase).not.toHaveBeenCalled();
+  });
+});
+
+const receiveBody = {
+  action: "receive",
+  purchase_order_id: "55555555-5555-4555-8555-555555555555",
+  operation_id: OPERATION_ID,
+  received_items: [{
+    purchase_item_id: "66666666-6666-4666-8666-666666666666",
+    product_id: "44444444-4444-4444-8444-444444444444",
+    quantity_received: 1,
+    unit_cost: 1250,
+    batch_number: "BATCH-1",
+    expiry_date: "2099-12-31",
+    supplier_id: "33333333-3333-4333-8333-333333333333",
+  }],
+};
+
+describe("POST /api/purchases receive", () => {
+  it("returns 201 for a new atomic receipt and forwards the operation id", async () => {
+    mocks.receivePurchase.mockResolvedValue({ purchase: { id: receiveBody.purchase_order_id }, duplicate: false });
+
+    const response = await POST(post(receiveBody));
+
+    expect(response.status).toBe(201);
+    expect(mocks.receivePurchase).toHaveBeenCalledWith(expect.objectContaining({
+      purchase_order_id: receiveBody.purchase_order_id,
+      operation_id: OPERATION_ID,
+    }));
+  });
+
+  it("returns 200 for an idempotent replay", async () => {
+    mocks.receivePurchase.mockResolvedValue({ purchase: { id: receiveBody.purchase_order_id }, duplicate: true });
+
+    const response = await POST(post(receiveBody));
+
+    expect(response.status).toBe(200);
+  });
+
+  it("returns 409 for a duplicate batch error", async () => {
+    mocks.receivePurchase.mockRejectedValue(new Error("Duplicate batch BATCH-1 in this receipt. Use a different batch number."));
+
+    const response = await POST(post(receiveBody));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: "Duplicate batch BATCH-1 in this receipt. Use a different batch number.",
+    });
   });
 });

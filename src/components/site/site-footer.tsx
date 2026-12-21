@@ -7,7 +7,7 @@ const PRODUCT_LINKS = [
   { label: "Features", href: "/features" },
   { label: "Pricing", href: "/pricing" },
   { label: "Login", href: "/auth/login" },
-  { label: "Create Account", href: "/auth/signup" },
+  { label: "Open Free Account", href: "/auth/signup" },
 ];
 
 const COMPANY_LINKS = [

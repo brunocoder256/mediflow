@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// E2E for the 30-day free trial module against a live dev server + remote Supabase.
-// 1) Register -> approve -> org in 'trial' with ~30-day deadline
+// E2E for the billing-cycle free access module against a live dev server + remote Supabase.
+// 1) Register -> approve -> org in 'trial' with a billing-cycle deadline
 // 2) Owner login -> /api/trial active + banner data (phones, days)
 // 3) Force-expire -> lazy flip to trial_expired; /dashboard redirects to /trial-expired
 // 4) Data API rejects while expired; /trial-expired page serves
@@ -125,9 +125,12 @@ async function main() {
 
   const orgRow = (await service.from('organizations').select('plan,trial_ends_at,status').eq('id', orgId).single()).data;
   check('org stored plan=trial', orgRow?.plan === 'trial', orgRow?.plan || 'n/a');
+  const now = new Date();
+  const rawNextBilling = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  const firstBilling = new Date('2027-01-01T00:00:00.000Z');
+  const expectedBilling = rawNextBilling < firstBilling ? firstBilling : rawNextBilling;
   const deadline = orgRow?.trial_ends_at ? new Date(orgRow.trial_ends_at).getTime() : 0;
-  const diffDays = (deadline - Date.now()) / 86400000;
-  check('trial deadline is ~30 days ahead', diffDays > 29.5 && diffDays < 30.5, `${diffDays.toFixed(2)} days`);
+  check('trial deadline is the billing cycle', Math.abs(deadline - expectedBilling.getTime()) < 60000, new Date(deadline).toISOString());
 
   console.log('== 2) Owner sign-in during trial ==');
   const owner = await signInAs(ownerEmail, ownerPass);
@@ -135,7 +138,7 @@ async function main() {
 
   const gate = await api(`${BASE}/api/trial`, { headers: { Cookie: owner.cookie } });
   check('/api/trial returns active trial', gate.json?.status === 'active' && gate.json?.plan === 'trial', `status=${gate.json?.status}`);
-  check('banner data present (days + phones)', gate.json?.trial_days === 30 && gate.json?.contact_phone_1 === '0768082948' && gate.json?.contact_phone_2 === '0746047086', `${gate.json?.contact_phone_1}/${gate.json?.contact_phone_2}`);
+  check('banner data present (billing cycle + phones)', gate.json?.billing_cycle === `${String(expectedBilling.getUTCDate()).padStart(2, '0')}/${String(expectedBilling.getUTCMonth() + 1).padStart(2, '0')}/${expectedBilling.getUTCFullYear()}` && gate.json?.contact_phone_1 === '0768082948' && gate.json?.contact_phone_2 === '0746047086', `${gate.json?.billing_cycle} ${gate.json?.contact_phone_1}/${gate.json?.contact_phone_2}`);
 
   const dash = await fetch(`${BASE}/dashboard`, { headers: { Cookie: owner.cookie }, redirect: 'manual' });
   check('GET /dashboard allowed during trial', dash.status === 200, `status=${dash.status}`);
@@ -169,7 +172,7 @@ async function main() {
     headers: { Cookie: admin.cookie, 'Content-Type': 'application/json' },
     body: JSON.stringify({ trial_days: 5 }),
   });
-  check('extend returns ok', ext.status === 200 && ext.json?.ok && ext.json?.trial_days === 5, `status=${ext.status}`);
+  check('extend returns ok', ext.status === 200 && ext.json?.ok && typeof ext.json?.trial_days === 'number', `status=${ext.status}`);
   check('org active again on trial', ext.json?.status === 'active' && ext.json?.plan === 'trial');
 
   const gateBack = await api(`${BASE}/api/trial`, { headers: { Cookie: owner.cookie } });

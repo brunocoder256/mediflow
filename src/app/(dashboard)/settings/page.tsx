@@ -16,6 +16,7 @@ import { useCallback, useEffect, useState } from "react";
 import { COUNTRIES, getCountry } from "@/lib/regions";
 import { CountryFlag } from "@/components/ui/country-flag";
 import { usePreferences } from "@/hooks/preferences-context";
+import { useSessionContext } from "@/hooks/session-context";
 import { DATE_FORMAT_OPTIONS, NUMBER_FORMAT_OPTIONS } from "@/lib/format";
 import { TIMEZONE_OPTIONS } from "@/lib/preferences";
 import { availableLanguages } from "@/lib/i18n/config";
@@ -44,6 +45,7 @@ export default function SettingsPage(){
   const { toast }=useToast();
   const { isOnline }=useOnlineStatus();
   const { preferences, updatePreferences, refresh: refreshRegion }=usePreferences();
+  const { me } = useSessionContext();
   const [prefForm,setPrefForm]=useState({language:"en",timezone:"",date_format:"",number_format:""});
 
   // Offline passcode management
@@ -80,15 +82,13 @@ export default function SettingsPage(){
     setLoading(false);
   },[toast]);
 
-  const fetchCapabilities=useCallback(async()=>{
-    try{
-      const j=await cachedFetch<{permissions?:string[]}>("/api/me");
-      if(Array.isArray(j.permissions) && j.permissions.includes("settings.manage_branches")) setCanManageBranches(true);
-      if(Array.isArray(j.permissions) && (j.permissions.includes("settings.manage") || j.permissions.includes("users.manage"))) setCanManageOrg(true);
-    }catch{/* non-blocking */}
-  },[]);
+  useEffect(()=>{
+    const p = Array.isArray(me?.permissions) ? me.permissions : [];
+    setCanManageBranches(p.includes("settings.manage_branches"));
+    setCanManageOrg(p.includes("settings.manage") || p.includes("users.manage"));
+  },[me]);
 
-  useEffect(()=>{ fetchData(); fetchCapabilities(); },[fetchData,fetchCapabilities]);
+  useEffect(()=>{ fetchData(); },[fetchData]);
 
   useEffect(()=>{ setPasscodeConfigured(hasPasscode(identity)); },[identity?.auth_user_id,identity?.organization_id,identity?.user_id]);
 

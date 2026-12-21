@@ -5,7 +5,8 @@ import { performLogout } from "@/lib/logout";
 import { Button } from "@/components/ui/button";
 import { Phone, Hourglass, X, LogOut, Loader2, Ban } from "lucide-react";
 import type { TrialGate } from "@/lib/trial-utils";
-import { getPlan, formatPlanPrice } from "@/lib/plans";
+import { useSessionContext } from "@/hooks/session-context";
+import { annualPrice, getPlan, formatPlanPrice } from "@/lib/plans";
 
 /**
  * Subscription / trial gate popup.
@@ -14,31 +15,27 @@ import { getPlan, formatPlanPrice } from "@/lib/plans";
  * or account suspended), a dismissible popup is shown on top of the dashboard
  * reminding them to complete the monthly payment with MediFlow IQ and that admin
  * approval is pending. The user can close it, but it reappears after 1 minute
- * until the account is re-activated. The popup polls every 8s and reloads the
- * app automatically the moment the Super Admin approves. Data itself is already
+ * until the account is re-activated. The popup polls every 30s and reloads the
+ * app automatically while the screen is open. Data itself is already
  * refused server-side (non-active organizations fail all data APIs), so any
  * page action surfaces "unable to load data — subscription over".
  */
-export function SubscriptionGatePopup({ gate }: { gate: TrialGate | null }) {
+export function SubscriptionGatePopup({ gate }: { gate?: TrialGate | null }) {
+  const { gate: sessionGate, refreshGate } = useSessionContext();
   const [dismissed, setDismissed] = React.useState(false);
-  const [live, setLive] = React.useState<TrialGate | null>(gate);
   const [signingOut, setSigningOut] = React.useState(false);
-  const gateRef = React.useRef(gate);
-  gateRef.current = gate;
+  const gateRef = React.useRef(gate ?? null);
+  gateRef.current = gate ?? null;
+
+  const effective = sessionGate ?? gateRef.current;
 
   const load = React.useCallback(async () => {
-    try {
-      const r = await fetch("/api/trial");
-      const j = await r.json();
-      if (j?.status) setLive(j as TrialGate);
-    } catch {
-      /* keep last state */
-    }
-  }, []);
+    await refreshGate();
+  }, [refreshGate]);
 
-  // 8s poll for the Super Admin's approval.
+  // Low-egress poll for the Super Admin's approval.
   React.useEffect(() => {
-    const t = setInterval(load, 8000);
+    const t = setInterval(load, 30_000);
     return () => clearInterval(t);
   }, [load]);
 
@@ -49,12 +46,14 @@ export function SubscriptionGatePopup({ gate }: { gate: TrialGate | null }) {
     return () => clearTimeout(t);
   }, [dismissed]);
 
-  // Reload to the freshly-approved dashboard the instant the account unblocks.
-  const effective = live ?? gateRef.current;
+  // Reload only on a blocked -> active transition, not on an initial active gate.
+  const wasBlocked = React.useRef(!!effective?.blocked);
   React.useEffect(() => {
-    if (effective && !effective.blocked && effective.status === "active") {
+    const blocked = !!effective?.blocked;
+    if (wasBlocked.current && !blocked && effective?.status === "active") {
       window.location.reload();
     }
+    wasBlocked.current = blocked;
   }, [effective]);
 
   if (!effective?.blocked) return null;
@@ -80,7 +79,8 @@ export function SubscriptionGatePopup({ gate }: { gate: TrialGate | null }) {
         {waitingApproval ? (
           <>
             Your plan needs renewal to load new data. Complete your{" "}
-            {formatPlanPrice(getPlan(effective.plan_tier).price)}/month payment with MediFlow IQ.{" "}
+            {formatPlanPrice(getPlan(effective.plan_tier).price)}/month or{" "}
+            {formatPlanPrice(annualPrice(getPlan(effective.plan_tier).price))}/year payment with MediFlow IQ.{" "}
             <a href={`tel:${effective.contact_phone_1 ?? "0768082948"}`} className="font-semibold underline">
               {effective.contact_phone_1 ?? "0768082948"}
             </a>
@@ -113,8 +113,11 @@ export function SubscriptionGatePopup({ gate }: { gate: TrialGate | null }) {
         </h2>
         <p className="mt-2 text-sm text-muted-foreground">
           {effective.organization_name ?? "This account"} can continue once the plan is renewed.
-          Complete your <span className="font-semibold">{formatPlanPrice(getPlan(effective.plan_tier).price)}/month</span> payment with
-          MediFlow IQ.
+          Complete your{" "}
+          <span className="font-semibold">
+            {formatPlanPrice(getPlan(effective.plan_tier).price)}/month or {formatPlanPrice(annualPrice(getPlan(effective.plan_tier).price))}/year
+          </span>{" "}
+          payment with MediFlow IQ. Settle it by the billing cycle on the 1st of the month.
         </p>
 
         <div className="mt-5 rounded-md border bg-muted/20 p-4 text-left text-sm">

@@ -12,17 +12,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { navItems } from "@/components/layout/sidebar-items";
 import { NAV_PERMISSION_MAP } from "@/lib/permissions-catalog";
-import { cachedFetch } from "@/lib/offline/cached-fetch";
+import { useSessionContext } from "@/hooks/session-context";
 import { useT } from "@/hooks/preferences-context";
 import { ArrowDown, ArrowUp, CornerDownLeft, HelpCircle, Search, type LucideIcon } from "lucide-react";
 
 interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-}
-
-interface MeResponse {
-  permissions?: string[];
 }
 
 interface CommandItem {
@@ -50,25 +46,16 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const router = useRouter();
   const pathname = usePathname();
   const t = useT();
+  const { me, loading } = useSessionContext();
   const inputRef = React.useRef<HTMLInputElement>(null);
   const [query, setQuery] = React.useState("");
   const [active, setActive] = React.useState(0);
   const [permissions, setPermissions] = React.useState<string[] | null>(null);
 
   React.useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const me = await cachedFetch<MeResponse>("/api/me");
-        if (!cancelled) setPermissions(me.permissions ?? []);
-      } catch {
-        if (!cancelled) setPermissions([]);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    if (loading) return;
+    setPermissions(Array.isArray(me?.permissions) ? me.permissions : []);
+  }, [me, loading]);
 
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

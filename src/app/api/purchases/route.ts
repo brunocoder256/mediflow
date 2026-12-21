@@ -7,17 +7,20 @@ import { syncInventoryNotifications } from '@/lib/services/notifications';
 import { dispatchPendingPushNotifications } from '@/lib/push';
 
 function broadcastInventoryAlerts(): void {
-  after(async () => {
-    try {
-      const sb: any = await getSB();
-      const { data: { user } } = await sb.auth.getUser();
-      if (!user) return;
-      const { data: prof } = await sb.from('profiles').select('organization_id').eq('auth_user_id', user.id).maybeSingle();
-      if (!prof?.organization_id) return;
-      await syncInventoryNotifications(prof.organization_id, null);
-      await dispatchPendingPushNotifications();
-    } catch { /* notification failure must not fail the purchase action */ }
-  });
+  try {
+    after(async () => {
+      try {
+        const sb: any = await getSB();
+        const { data: { user } } = await sb.auth.getUser();
+        if (!user) return;
+        const { data: prof } = await sb.from('profiles').select('organization_id').eq('auth_user_id', user.id).maybeSingle();
+        if (!prof?.organization_id) return;
+        await syncInventoryNotifications(prof.organization_id, null);
+        await dispatchPendingPushNotifications();
+      } catch { /* notification failure must not fail the purchase action */ }
+    });
+  } catch {
+  }
 }
 
 export async function GET(request: Request) {
@@ -56,10 +59,10 @@ export async function POST(request: Request){
       return NextResponse.json({ error: 'Validation error — request body must be valid JSON' }, { status:400 });
     }
     if(body.action === 'receive'){
-      const parsed = receivePurchaseSchema.parse({ purchase_order_id: body.purchase_order_id, received_items: body.received_items });
+      const parsed = receivePurchaseSchema.parse({ purchase_order_id: body.purchase_order_id, received_items: body.received_items, operation_id: body.operation_id ?? body._operationId });
       const data = await receivePurchase(parsed as any);
       broadcastInventoryAlerts();
-      return NextResponse.json(data, {status:201});
+      return NextResponse.json(data, {status:(data as any)?.duplicate ? 200 : 201});
     }
     if(body.action === 'status'){
       const parsed = purchaseStatusSchema.parse({ purchase_order_id: body.purchase_order_id, status: body.status });
@@ -99,8 +102,11 @@ export async function POST(request: Request){
       }, { status:409 });
     }
 
-    if (rawMessage === 'Unauthenticated' || rawMessage === 'Missing organization') {
-      return NextResponse.json({ error: rawMessage }, { status:401 });
+    if (rawMessage === 'Unauthenticated' || rawMessage === 'Missing organization' || rawMessage === 'Not authenticated') {
+      return NextResponse.json({ error: rawMessage === 'Not authenticated' ? 'Unauthenticated' : rawMessage }, { status:401 });
+    }
+    if (rawMessage.startsWith('Forbidden:') || rawMessage === 'Unauthorized branch access') {
+      return NextResponse.json({ error: rawMessage }, { status:403 });
     }
     if (
       rawMessage === 'Invalid supplier'
@@ -108,9 +114,47 @@ export async function POST(request: Request){
       || rawMessage === 'Supplier is inactive'
       || rawMessage === 'Branch is inactive'
       || rawMessage.startsWith('Invalid product ')
+      || rawMessage.startsWith('Invalid product_id')
+      || rawMessage.startsWith('Invalid supplier_id')
+      || rawMessage.startsWith('Invalid selling_price')
       || rawMessage.startsWith('Product is inactive ')
     ) {
       return NextResponse.json({ error: rawMessage }, { status:400 });
+    }
+    if (
+      rawMessage === 'Purchase order not found'
+      || rawMessage === 'Cannot receive cancelled purchase'
+      || rawMessage === 'Purchase already fully received'
+      || rawMessage === 'No items to receive'
+      || rawMessage.startsWith('Invalid purchase_item_id')
+      || rawMessage.startsWith('Product mismatch')
+      || rawMessage.startsWith('Invalid quantity')
+      || rawMessage === 'Batch number required'
+      || rawMessage === 'Batch number too long'
+      || rawMessage.startsWith('Expiry required')
+      || rawMessage.startsWith('Invalid expiry date')
+      || rawMessage.includes('already expired')
+      || rawMessage.startsWith('Invalid unit_cost')
+      || rawMessage === 'Negative quantity not allowed'
+      || rawMessage.includes('Cannot transition from')
+      || rawMessage.includes('Cannot cancel purchase with received quantities')
+      || rawMessage.includes('GRN create failed') || rawMessage.includes('GRN items create failed')
+      || rawMessage.startsWith('Failed to check existing')
+      || rawMessage.startsWith('Failed to create batch')
+      || rawMessage.startsWith('Failed to create movement')
+      || rawMessage.startsWith('Failed to update item')
+    ) {
+      const status = rawMessage === 'Purchase order not found' ? 404
+        : rawMessage === 'Purchase already fully received' ? 409
+        : rawMessage.includes('GRN create failed') || rawMessage.includes('GRN items create failed') || rawMessage.startsWith('Failed to check existing') || rawMessage.startsWith('Failed to create') || rawMessage.startsWith('Failed to update') ? 500
+        : 400;
+      return NextResponse.json({ error: rawMessage }, { status });
+    }
+    if (rawMessage.startsWith('Duplicate batch ') || rawMessage.startsWith('Operation id already used') || /duplicate key|unique constraint/i.test(rawMessage)) {
+      const friendly = rawMessage.startsWith('Duplicate batch ') || rawMessage.startsWith('Operation id already used')
+        ? rawMessage
+        : 'This receipt conflicts with existing data (duplicate batch/record). Refresh and check if goods were already received.';
+      return NextResponse.json({ error: friendly }, { status:409 });
     }
     return NextResponse.json({ error: sanitizeError(rawMessage) }, { status:500 });
   }

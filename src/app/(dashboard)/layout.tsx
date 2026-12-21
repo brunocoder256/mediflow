@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { getTrialGate } from "@/lib/trial";
 import { TrialBanner } from "@/components/layout/trial-banner";
 import { SubscriptionGatePopup } from "@/components/layout/subscription-gate-popup";
 import DashboardShell from "@/components/layout/dashboard-shell";
@@ -16,13 +15,15 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const gate = await getTrialGate();
   // Keep the owner signed in and on the dashboard, but gate data access with
   // a dismissible popup (data APIs already refuse non-active organizations).
+  // Both components read the gate from the shared session payload, so the
+  // dashboard no longer performs a separate server-side gate RPC per navigation.
   return (
     <DashboardShell>
       <Suspense fallback={null}>
-        {gate?.blocked ? <SubscriptionGatePopup gate={gate} /> : <TrialBanner gate={gate} />}
+        <SubscriptionGatePopup />
+        <TrialBanner />
       </Suspense>
       {children}
     </DashboardShell>
