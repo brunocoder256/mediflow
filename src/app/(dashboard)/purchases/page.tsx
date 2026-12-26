@@ -272,7 +272,7 @@ export default function PurchasesPage(){
     if(!j){ if(!isOnline) alert("Offline — no cached copy of this PO's items. Go online once to receive it."); return; }
     const items=j.purchase_items ?? j.items ?? [];
     setReceiveGroups(items.map((it:any)=>({
-      purchase_item_id: it.id, product_id: it.product_id, product_name: it.products?.name ?? products.find(pr=>pr.id===it.product_id)?.name ?? it.product_id.slice(0,8),
+      purchase_item_id: it.id, product_id: it.product_id, product_name: it.product_name_snapshot ?? it.products?.name ?? products.find(pr=>pr.id===it.product_id)?.name ?? it.product_id?.slice(0,8) ?? "Deleted product",
       quantity_ordered: it.quantity_ordered, quantity_received: it.quantity_received ?? 0, remaining: it.quantity_ordered - (it.quantity_received ?? 0),
       batches: [{ batch_number:"", expiry_date:"", quantity_received: Math.max(0, it.quantity_ordered - (it.quantity_received ?? 0)), unit_cost: it.unit_cost, selling_price: Math.round(it.unit_cost*1.5*100)/100 }]
     })));
@@ -399,7 +399,7 @@ export default function PurchasesPage(){
   const printPO=(po:any, itemsOverride?:any[])=>{
     if(!po) return;
     const items = itemsOverride ?? po.purchase_items ?? [];
-    const rows = items.map((it:any)=>`<tr><td>${it.products?.name ?? it.product_id ?? ""}</td><td style="text-align:right">${it.quantity_ordered ?? ""}</td><td style="text-align:right">${it.quantity_received ?? 0}</td><td style="text-align:right">${hideFin? "•••": Number(it.unit_cost ?? 0).toLocaleString()}</td><td style="text-align:right">${hideFin? "•••": Number(it.subtotal ?? (Number(it.quantity_ordered||0)*Number(it.unit_cost||0))).toLocaleString()}</td></tr>`).join("");
+    const rows = items.map((it:any)=>`<tr><td>${it.product_name_snapshot ?? it.products?.name ?? it.product_id ?? "Deleted product"}</td><td style="text-align:right">${it.quantity_ordered ?? ""}</td><td style="text-align:right">${it.quantity_received ?? 0}</td><td style="text-align:right">${hideFin? "•••": Number(it.unit_cost ?? 0).toLocaleString()}</td><td style="text-align:right">${hideFin? "•••": Number(it.subtotal ?? (Number(it.quantity_ordered||0)*Number(it.unit_cost||0))).toLocaleString()}</td></tr>`).join("");
     const totalRows = hideFin? "" : `<tr><td colspan="4" style="text-align:right">Subtotal</td><td style="text-align:right">${Number(po.subtotal ?? 0).toLocaleString()}</td></tr>
       <tr><td colspan="4" style="text-align:right">Discount</td><td style="text-align:right">-${Number(po.discount ?? 0).toLocaleString()}</td></tr>
       <tr><td colspan="4" style="text-align:right">Tax</td><td style="text-align:right">+${Number(po.tax ?? 0).toLocaleString()}</td></tr>
@@ -669,7 +669,7 @@ export default function PurchasesPage(){
                   {detailTab==="items" && (
                     <Table><TableHeader><TableRow><TableHead>Product</TableHead><TableHead>Ordered</TableHead><TableHead>Received</TableHead><TableHead>Outstanding</TableHead><TableHead>Unit Cost</TableHead><TableHead>Subtotal</TableHead></TableRow></TableHeader><TableBody>
                       {(detailData.purchase_items ?? []).map((it:any)=>(
-                        <TableRow key={it.id}><TableCell>{it.products?.name ?? it.product_id.slice(0,8)}<div className="text-xs text-muted-foreground">{it.products?.sku ?? ""}</div></TableCell><TableCell>{it.quantity_ordered}</TableCell><TableCell className="font-bold">{it.quantity_received} {Number(it.quantity_received)<Number(it.quantity_ordered) && <Badge variant="warning" className="ml-1">{Number(it.quantity_ordered)-Number(it.quantity_received)} left</Badge>}</TableCell><TableCell>{Number(it.quantity_ordered)-Number(it.quantity_received)}</TableCell><TableCell>{ugx(it.unit_cost)}</TableCell><TableCell>{ugx(it.subtotal)}</TableCell></TableRow>
+                        <TableRow key={it.id}><TableCell>{it.product_name_snapshot ?? it.products?.name ?? it.product_id?.slice(0,8) ?? "Deleted product"}<div className="text-xs text-muted-foreground">{it.products?.sku ?? ""}</div></TableCell><TableCell>{it.quantity_ordered}</TableCell><TableCell className="font-bold">{it.quantity_received} {Number(it.quantity_received)<Number(it.quantity_ordered) && <Badge variant="warning" className="ml-1">{Number(it.quantity_ordered)-Number(it.quantity_received)} left</Badge>}</TableCell><TableCell>{Number(it.quantity_ordered)-Number(it.quantity_received)}</TableCell><TableCell>{ugx(it.unit_cost)}</TableCell><TableCell>{ugx(it.subtotal)}</TableCell></TableRow>
                       ))}
                     </TableBody></Table>
                   )}
@@ -686,7 +686,7 @@ export default function PurchasesPage(){
                         <Table><TableHeader><TableRow><TableHead>GRN/Batch</TableHead><TableHead>Product</TableHead><TableHead>Qty</TableHead><TableHead>Cost</TableHead><TableHead>Date</TableHead></TableRow></TableHeader><TableBody>
                           {(detailData.stock_movements ?? []).map((m:any)=>{
                             const grn = (detailData.goods_receipts ?? []).find((g:any)=> g.received_at?.slice(0,10)===m.created_at?.slice(0,10));
-                            return <TableRow key={m.id}><TableCell className="font-mono text-xs">{grn?.grn_number ?? m.batch_id?.slice(0,8)}</TableCell><TableCell>{m.product_id.slice(0,8)}</TableCell><TableCell>+{m.quantity}</TableCell><TableCell>{ugx(m.unit_cost)}</TableCell><TableCell className="text-xs">{new Date(m.created_at).toLocaleDateString()}</TableCell></TableRow>
+                            return <TableRow key={m.id}><TableCell className="font-mono text-xs">{grn?.grn_number ?? m.batch_id?.slice(0,8)}</TableCell><TableCell>{m.product_name_snapshot ?? m.products?.name ?? m.product_id?.slice(0,8) ?? "Deleted product"}</TableCell><TableCell>+{m.quantity}</TableCell><TableCell>{ugx(m.unit_cost)}</TableCell><TableCell className="text-xs">{new Date(m.created_at).toLocaleDateString()}</TableCell></TableRow>
                           })}
                         </TableBody></Table>
                       }
@@ -745,7 +745,7 @@ export default function PurchasesPage(){
                                   setReturnForm(f=>({...f, items: f.items.filter(x=>x.purchase_item_id!==it.id)}));
                                 }
                               }}/>
-                              <span className="flex-1">{it.products?.name} — Ordered {it.quantity_ordered}, Received {it.quantity_received}</span>
+                              <span className="flex-1">{it.product_name_snapshot ?? it.products?.name ?? "Deleted product"} — Ordered {it.quantity_ordered}, Received {it.quantity_received}</span>
                               {checked && <Input type="number" className="w-20" min={1} max={it.quantity_received} value={returnForm.items.find(x=>x.purchase_item_id===it.id)?.quantity ?? 1} onChange={e=>{
                                 const v=Number(e.target.value);
                                 setReturnForm(f=>({...f, items: f.items.map(x=> x.purchase_item_id===it.id ? {...x, quantity:v}:x)}));
@@ -804,7 +804,7 @@ export default function PurchasesPage(){
                       </div>
                       {supplierHistory.length===0 ? <p className="text-xs text-muted-foreground">No purchase history yet — costs appear here after goods are received.</p> :
                         <Table><TableHeader><TableRow><TableHead>Product</TableHead><TableHead>PO #</TableHead><TableHead>Date</TableHead><TableHead className="text-right">Qty</TableHead><TableHead className="text-right">Unit cost</TableHead></TableRow></TableHeader><TableBody>
-                          {supplierHistory.map((h:any,i:number)=><TableRow key={`${h.purchase_order_id}_${h.product_id}_${i}`}><TableCell>{h.products?.name ?? h.product_id?.slice(0,8)}<div className="text-xs text-muted-foreground">{h.products?.sku ?? ""}</div></TableCell><TableCell className="font-mono text-xs">{h.purchase_orders?.purchase_number ?? "—"}</TableCell><TableCell className="text-xs">{h.purchase_orders?.created_at ? new Date(h.purchase_orders.created_at).toLocaleDateString() : "—"}</TableCell><TableCell className="text-right">{h.quantity_ordered}</TableCell><TableCell className="text-right">{ugx(h.unit_cost)}</TableCell></TableRow>)}
+                          {supplierHistory.map((h:any,i:number)=><TableRow key={`${h.purchase_order_id}_${h.product_id}_${i}`}><TableCell>{h.product_name_snapshot ?? h.products?.name ?? h.product_id?.slice(0,8) ?? "Deleted product"}<div className="text-xs text-muted-foreground">{h.products?.sku ?? ""}</div></TableCell><TableCell className="font-mono text-xs">{h.purchase_orders?.purchase_number ?? "—"}</TableCell><TableCell className="text-xs">{h.purchase_orders?.created_at ? new Date(h.purchase_orders.created_at).toLocaleDateString() : "—"}</TableCell><TableCell className="text-right">{h.quantity_ordered}</TableCell><TableCell className="text-right">{ugx(h.unit_cost)}</TableCell></TableRow>)}
                         </TableBody></Table>}
                     </div>
                   )}

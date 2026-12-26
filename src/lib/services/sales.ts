@@ -8,7 +8,7 @@ export async function getSalesList(params: {
     const sb = await getSB();
     const { branch_id, page = 1, perPage = 20, status, handover_status } = params;
     // sale_items included so offline (cached) searches can match product name/SKU/barcode
-    let query = sb.from('sales').select('*, customers(name, phone), profiles!sales_cashier_id_fkey(full_name), salesperson:profiles!sales_salesperson_id_fkey(full_name), sale_items(product_id, batch_id, products(name,sku,barcode))', { count: 'exact' });
+    let query = sb.from('sales').select('*, customers(name, phone), profiles!sales_cashier_id_fkey(full_name), salesperson:profiles!sales_salesperson_id_fkey(full_name), sale_items(product_id, batch_id, product_name_snapshot, product_sku_snapshot, batch_number_snapshot, products(name,sku,barcode))', { count: 'exact' });
     if (branch_id && branch_id !== 'all') query = query.eq('branch_id', branch_id);
     if (status && status !== 'all') query = query.eq('status', status);
     if (handover_status && handover_status !== 'all') query = query.eq('handover_status', handover_status);
@@ -22,7 +22,7 @@ export async function getSalesList(params: {
 export async function getSaleById(id: string) {
     const sb = await getSB();
     const { data, error } = await sb.from('sales')
-        .select(`*, sale_items(*, products(name,sku,barcode), product_batches!sale_items_batch_id_fkey(batch_number, expiry_date)), payments(*), customers(name, phone, email), profiles!sales_cashier_id_fkey(full_name), salesperson:profiles!sales_salesperson_id_fkey(full_name)`)
+        .select(`*, sale_items(*, product_name_snapshot, product_sku_snapshot, batch_number_snapshot, products(name,sku,barcode), product_batches!sale_items_batch_id_fkey(batch_number, expiry_date)), payments(*), customers(name, phone, email), profiles!sales_cashier_id_fkey(full_name), salesperson:profiles!sales_salesperson_id_fkey(full_name)`)
         .eq('id', id)
         .single();
     if (error) {
@@ -46,13 +46,154 @@ export async function getSaleById(id: string) {
     return { ...data, stock_movements: movs, audit_logs: audit, returns };
 }
 
-export async function getSalesKPIs(branch_id?: string){
+export async function getSalesCashiers() {
+    const sb = await getSB();
+    const orgId = await getOrgId();
+    if (!orgId) return [];
+    const { data, error } = await sb
+        .from('profiles')
+        .select('id, full_name, status, is_active')
+        .eq('organization_id', orgId)
+        .order('full_name', { ascending: true });
+    if (error) throw new Error(`Failed to fetch sales cashiers: ${error.message}`);
+    return (data ?? []).map((p: any) => ({
+        id: p.id,
+        full_name: p.full_name,
+        status: p.status,
+        is_active: p.is_active,
+    }));
+}
+
+export function buildCashierAnalytics(list: any[], saleItems: any[], names: Record<string, string>) {
+    const itemsBySale: Record<string, number> = {};
+    for (const item of saleItems) {
+        itemsBySale[item.sale_id] = (itemsBySale[item.sale_id] ?? 0) + Number(item.quantity ?? 0);
+    }
+
+    const byCashier: Record<string, any> = {};
+    for (const sale of list) {
+        const id = sale.cashier_id as string | null;
+        if (!id) continue;
+        if (!byCashier[id]) {
+            byCashier[id] = {
+                cashier_id: id,
+                cashier_name: names[id] ?? id.slice(0, 8),
+                salesCount: 0,
+                revenue: 0,
+                discounts: 0,
+                voids: 0,
+                refunds: 0,
+                items: 0,
+            };
+        }
+        if (sale.status === 'COMPLETED') {
+            byCashier[id].salesCount += 1;
+            byCashier[id].revenue += Number(sale.total ?? 0);
+            byCashier[id].discounts += Number(sale.discount ?? 0);
+            byCashier[id].items += itemsBySale[sale.id] ?? 0;
+        }
+        if (sale.status === 'VOIDED') byCashier[id].voids += 1;
+        if (sale.status === 'REFUNDED' || sale.status === 'PARTIALLY_REFUNDED') byCashier[id].refunds += 1;
+    }
+
+    return Object.values(byCashier).map((row: any) => ({
+        ...row,
+        revenue: Math.round(row.revenue * 100) / 100,
+        discounts: Math.round(row.discounts * 100) / 100,
+        avgSale: row.salesCount ? Math.round((row.revenue / row.salesCount) * 100) / 100 : 0,
+    })).sort((a: any, b: any) => b.revenue - a.revenue);
+}
+
+export function buildCashierTrend(list: any[], cashierId?: string, dateFrom?: string, dateTo?: string) {
+    const filtered = cashierId && cashierId !== 'all'
+        ? list.filter((sale) => sale.cashier_id === cashierId)
+        : list;
+    const now = new Date();
+    const end = dateTo ? new Date(dateTo + 'T12:00:00') : now;
+    let start = dateFrom ? new Date(dateFrom + 'T12:00:00') : new Date(now);
+    if (!dateFrom) start.setDate(start.getDate() - 13);
+    const maxDays = 31;
+    const span = Math.floor((end.getTime() - start.getTime()) / 86400000) + 1;
+    if (span > maxDays) start = new Date(end.getTime() - (maxDays - 1) * 86400000);
+
+    const points: Array<{ date: string; label: string; revenue: number; sales: number }> = [];
+    for (let cursor = new Date(start); cursor <= end; cursor.setDate(cursor.getDate() + 1)) {
+        const date = cursor.toISOString().slice(0, 10);
+        points.push({ date, label: date.slice(5), revenue: 0, sales: 0 });
+    }
+    for (const sale of filtered) {
+        if (sale.status !== 'COMPLETED') continue;
+        const date = sale.sold_at?.slice(0, 10);
+        const point = points.find((p) => p.date === date);
+        if (!point) continue;
+        point.revenue += Number(sale.total ?? 0);
+        point.sales += 1;
+    }
+    for (const point of points) {
+        point.revenue = Math.round(point.revenue * 100) / 100;
+    }
+    return points;
+}
+
+export async function getSalesKPIs(params: {
+    branch_id?: string;
+    cashier_id?: string;
+    status?: string;
+    payment_method?: string;
+    date_from?: string;
+    date_to?: string;
+    customer_id?: string;
+    product_id?: string;
+    batch_id?: string;
+    category_id?: string;
+    amount_min?: number;
+    amount_max?: number;
+    search?: string;
+} = {}){
     const sb:any = await getSB();
     const orgId = await getOrgId();
-    let q = sb.from('sales').select('id, status, total, discount, tax, subtotal, sold_at, branch_id, customer_id').eq('organization_id', orgId);
-    if(branch_id && branch_id!=='all') q=q.eq('branch_id', branch_id);
+    let q = sb.from('sales').select('id, sale_number, status, total, discount, tax, subtotal, sold_at, branch_id, customer_id, cashier_id').eq('organization_id', orgId);
+    if(params.branch_id && params.branch_id!=='all') q=q.eq('branch_id', params.branch_id);
+    if(params.cashier_id && params.cashier_id!=='all') q=q.eq('cashier_id', params.cashier_id);
+    if(params.status && params.status!=='all') q=q.eq('status', params.status);
+    if(params.customer_id) q=q.eq('customer_id', params.customer_id);
+    if(params.date_from) q=q.gte('sold_at', params.date_from);
+    if(params.date_to) q=q.lte('sold_at', params.date_to + 'T23:59:59');
+    if(params.amount_min) q=q.gte('total', params.amount_min);
+    if(params.amount_max) q=q.lte('total', params.amount_max);
+    if(params.search?.trim()) q=q.ilike('sale_number', `%${params.search.trim()}%`);
     const { data } = await q;
-    const list = (data ?? []) as any[];
+    let list = (data ?? []) as any[];
+
+    if(params.payment_method && params.payment_method!=='all'){
+        const saleIds = list.map((r:any)=>r.id);
+        if(saleIds.length){
+            const { data: pays } = await sb.from('payments').select('sale_id').eq('payment_method', params.payment_method).in('sale_id', saleIds);
+            const ids = new Set((pays ?? []).map((p:any)=>p.sale_id));
+            list = list.filter((r:any)=>ids.has(r.id));
+        } else {
+            list = [];
+        }
+    }
+
+    if(params.product_id || params.batch_id || params.category_id){
+        const saleIds = list.map((r:any)=>r.id);
+        if(saleIds.length){
+            let itemQuery = sb.from('sale_items').select('sale_id, product_id, batch_id, products(category_id)');
+            itemQuery = itemQuery.in('sale_id', saleIds);
+            const { data: items } = await itemQuery;
+            const matchingIds = new Set((items ?? []).filter((it:any)=>{
+                if(params.product_id && it.product_id!==params.product_id) return false;
+                if(params.batch_id && it.batch_id!==params.batch_id) return false;
+                if(params.category_id && it.products?.category_id!==params.category_id) return false;
+                return true;
+            }).map((it:any)=>it.sale_id));
+            list = list.filter((r:any)=>matchingIds.has(r.id));
+        } else {
+            list = [];
+        }
+    }
+
     const today = new Date().toISOString().slice(0,10);
     const todaySales = list.filter(r=> r.sold_at?.slice(0,10)===today && r.status==='COMPLETED');
     const totalToday = todaySales.reduce((a:any,r:any)=> a+Number(r.total),0);
@@ -66,17 +207,48 @@ export async function getSalesKPIs(branch_id?: string){
     const refunded = list.filter(r=> r.status==='REFUNDED' || r.status==='PARTIALLY_REFUNDED').length;
     // payment method breakdown via payments table
     let paid = 0;
-    const credit = 0;
     try{
-        const { data: pays } = await sb.from('payments').select('amount, payment_method, sale_id').in('sale_id', list.map((r:any)=>r.id).slice(0,200));
-        paid = (pays ?? []).reduce((a:any,p:any)=> a+Number(p.amount),0);
+        const saleIds = list.map((r:any)=>r.id);
+        if(saleIds.length){
+            const { data: pays } = await sb.from('payments').select('amount, payment_method, sale_id').in('sale_id', saleIds);
+            paid = (pays ?? []).reduce((a:any,p:any)=> a+Number(p.amount),0);
+        }
     }catch{}
-    // profit via COGS: sum unit_cost * qty from stock_movements? simplified
+
+    const cashierIds = [...new Set(list.map((r:any)=>r.cashier_id).filter(Boolean))] as string[];
+    const names: Record<string,string> = {};
+    if(cashierIds.length){
+        const { data: profiles } = await sb.from('profiles').select('id, full_name').in('id', cashierIds);
+        for(const profile of (profiles ?? []) as any[]) names[profile.id] = profile.full_name;
+    }
+
+    let saleItems: any[] = [];
+    const saleIds = list.map((r:any)=>r.id);
+    if(saleIds.length){
+        const { data: items } = await sb.from('sale_items').select('sale_id, quantity').in('sale_id', saleIds);
+        saleItems = items ?? [];
+    }
+    const cashier_analytics = buildCashierAnalytics(list, saleItems, names);
+    const selected = params.cashier_id && params.cashier_id !== 'all'
+        ? cashier_analytics.find((row:any)=>row.cashier_id===params.cashier_id) ?? null
+        : null;
+    const trend = buildCashierTrend(list, params.cashier_id, params.date_from, params.date_to);
+    const midpoint = Math.floor(trend.length / 2);
+    const firstHalf = trend.slice(0, midpoint).reduce((sum, point)=>sum+point.revenue, 0);
+    const secondHalf = trend.slice(midpoint).reduce((sum, point)=>sum+point.revenue, 0);
+    const progressPercent = firstHalf > 0
+        ? Math.round(((secondHalf - firstHalf) / firstHalf) * 1000) / 10
+        : (secondHalf > 0 ? 100 : 0);
+
     return {
         today: { count: todaySales.length, total: totalToday, subtotal: grossToday, discount: discountToday, tax: taxToday, avg: avgSale },
         total: { count: list.length, completed: completed.length, held, voided, refunded },
         paid,
         gross: completed.reduce((a:any,r:any)=> a+Number(r.total),0),
+        selected,
+        cashier_analytics,
+        trend,
+        progressPercent,
     };
 }
 
@@ -89,7 +261,7 @@ export async function getSalesHistory(params: {
 }) {
     const sb = await getSB();
     const { branch_id, page = 1, perPage = 20, search, product_id, batch_id, category_id, amount_min, amount_max, ...filters } = params as any;
-    let query = sb.from('sales').select('*, customers(name, phone), profiles!sales_cashier_id_fkey(full_name), salesperson:profiles!sales_salesperson_id_fkey(full_name), sale_items(product_id, batch_id, products(name,sku,barcode))', { count: 'exact' });
+    let query = sb.from('sales').select('*, customers(name, phone), profiles!sales_cashier_id_fkey(full_name), salesperson:profiles!sales_salesperson_id_fkey(full_name), sale_items(product_id, batch_id, product_name_snapshot, product_sku_snapshot, batch_number_snapshot, products(name,sku,barcode))', { count: 'exact' });
     // exact filters
     Object.entries(filters).forEach(([key, value]) => {
         if (value && value!=='all') query = query.eq(key as any, value);

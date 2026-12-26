@@ -22,13 +22,14 @@ import { usePendingSales, useMediflowSynced } from "@/lib/offline/pending-overla
 import { cachedFetch } from "@/lib/offline/cached-fetch";
 import { readUserContext, writeUserContext } from "@/lib/offline/user-context";
 import { rankProducts, type PosSearchable } from "@/lib/pos-search";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 type Sale = { id:string; sale_number:string; sold_at:string; cashier_id:string; customer_id:string|null; total:number; subtotal:number; discount:number; tax:number; status:string; branch_id:string; profiles?:{full_name:string}; customers?:{name:string; phone:string}; sale_items?: any[] };
 
 function formatUGX(n:number){ return `UGX ${Number(n).toLocaleString('en-UG')}`; }
 
 function soldProductNames(sale:any): string[]{
-  const names=(sale?.sale_items??[]).map((it:any)=> it.products?.name ?? it.name ?? (it.product_id ? String(it.product_id).slice(0,8) : '')).filter(Boolean);
+  const names=(sale?.sale_items??[]).map((it:any)=> it.products?.name ?? it.product_name_snapshot ?? it.name ?? (it.product_id ? String(it.product_id).slice(0,8) : 'Deleted product')).filter(Boolean);
   return [...new Set(names)] as string[];
 }
 
@@ -61,6 +62,8 @@ export default function SalesPage(){
   const [debouncedQ,setDebouncedQ]=React.useState("");
   const [status,setStatus]=React.useState("all");
   const [branchFilter,setBranchFilter]=React.useState("all");
+  const [cashierFilter,setCashierFilter]=React.useState("all");
+  const [cashiers,setCashiers]=React.useState<any[]>([]);
   const [paymentMethod,setPaymentMethod]=React.useState("all");
   const [customerSearch,setCustomerSearch]=React.useState("");
   const [dateFrom,setDateFrom]=React.useState("");
@@ -95,11 +98,21 @@ export default function SalesPage(){
     try{
       const params=new URLSearchParams();
       if(branchFilter!=='all') params.set('branch_id', branchFilter);
+      if(cashierFilter!=='all') params.set('cashier_id', cashierFilter);
+      if(status!=='all') params.set('status', status);
+      if(paymentMethod!=='all') params.set('payment_method', paymentMethod);
+      if(dateFrom) params.set('date_from', dateFrom);
+      if(dateTo) params.set('date_to', dateTo);
+      if(customerSearch) params.set('customer_id', customerSearch);
+      if(productFilter) params.set('product_id', productFilter);
+      if(amountMin) params.set('amount_min', amountMin);
+      if(amountMax) params.set('amount_max', amountMax);
+      if(debouncedQ) params.set('search', debouncedQ);
       params.set('kpi','1');
       const j:any = await cachedFetch(`/api/sales?${params.toString()}`);
       setKpi(j);
     }catch{}
-  },[branchFilter]);
+  },[branchFilter,cashierFilter,status,paymentMethod,dateFrom,dateTo,customerSearch,productFilter,amountMin,amountMax,debouncedQ]);
 
   const fetchData=React.useCallback(async()=>{
     setLoading(true); setErr(null);
@@ -108,6 +121,7 @@ export default function SalesPage(){
       if(status!=="all") params.set("status",status.toUpperCase());
       if(paymentMethod!=="all") params.set("payment_method",paymentMethod);
       if(branchFilter!=="all") params.set("branch_id",branchFilter);
+      if(cashierFilter!=="all") params.set("cashier_id",cashierFilter);
       if(dateFrom) params.set("date_from",dateFrom);
       if(dateTo) params.set("date_to",dateTo);
       // When offline, omit the server `search` param — the client-side ranked
@@ -124,14 +138,14 @@ export default function SalesPage(){
       setCount(j.count ?? (j.data?.length ?? 0));
     }catch(e:any){ setErr(e instanceof Error ? e.message : String(e)); }
     setLoading(false);
-  },[status,paymentMethod,branchFilter,dateFrom,dateTo,debouncedQ,customerSearch,productFilter,amountMin,amountMax,page,isOnline]);
+  },[status,paymentMethod,branchFilter,cashierFilter,dateFrom,dateTo,debouncedQ,customerSearch,productFilter,amountMin,amountMax,page,isOnline]);
 
   React.useEffect(()=>{ fetchData(); fetchKpi(); },[fetchData, fetchKpi]);
 
   // After the global offline-sync flush, refetch so synced pending sales appear.
   useMediflowSynced(()=>{ fetchData(); fetchKpi(); });
 
-  const isDefaultFilters = !debouncedQ && status==="all" && paymentMethod==="all" && branchFilter==="all" &&
+  const isDefaultFilters = !debouncedQ && status==="all" && paymentMethod==="all" && branchFilter==="all" && cashierFilter==="all" &&
     !dateFrom && !dateTo && !productFilter && !amountMin && !amountMax && !customerSearch;
   const mergedSales = React.useMemo(
     ()=> isDefaultFilters ? [...(pendingSales as any[]), ...sales] : sales,
@@ -150,7 +164,7 @@ export default function SalesPage(){
       const items = s.sale_items ?? [];
       if(items.length){
         itemFields = {
-          name: items.map((i:any)=>i.products?.name ?? i.product_id).join(" "),
+          name: items.map((i:any)=>i.products?.name ?? i.product_name_snapshot ?? i.product_id ?? "Deleted product").join(" "),
           generic_name: items.map((i:any)=>i.products?.generic_name ?? "").join(" "),
           sku: items.map((i:any)=>i.products?.sku ?? "").join(" "),
           barcode: items.map((i:any)=>i.products?.barcode ?? "").join(" "),
@@ -179,6 +193,7 @@ export default function SalesPage(){
       if(ctx?.branches) setBranches(ctx.branches);
       if((ctx as any)?.organization) setOrganization((ctx as any).organization);
     });
+    cachedFetch("/api/sales?cashiers=1").then((j:any)=>{ if(Array.isArray(j)) setCashiers(j); }).catch(()=>{});
     cachedFetch("/api/categories").then((j:any)=>{ if(Array.isArray(j)) setCategories(j); }).catch(()=>{});
   },[]);
 
@@ -263,14 +278,73 @@ export default function SalesPage(){
         <StatCard icon={MapPin} title="Branch" value={<span className="truncate text-lg font-bold">{branches.find(b=>b.id===branchFilter)?.name ?? 'All Branches'}</span>} description={`${count} records (page ${page}/${totalPages})`}/>
       </div>
 
+      {cashierFilter !== "all" && kpi?.selected ? (
+        <div className="grid gap-4 lg:grid-cols-3">
+          <Card className="lg:col-span-1"><CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><User className="h-4 w-4"/>{kpi.selected.cashier_name}</CardTitle></CardHeader><CardContent className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div><p className="text-xs text-muted-foreground">Revenue</p><p className="text-lg font-bold">{formatUGX(kpi.selected.revenue)}</p></div>
+              <div><p className="text-xs text-muted-foreground">Avg sale</p><p className="text-lg font-bold">{formatUGX(kpi.selected.avgSale)}</p></div>
+              <div><p className="text-xs text-muted-foreground">Sales</p><p className="text-lg font-bold">{kpi.selected.salesCount}</p></div>
+              <div><p className="text-xs text-muted-foreground">Items sold</p><p className="text-lg font-bold">{kpi.selected.items}</p></div>
+              <div><p className="text-xs text-muted-foreground">Discounts</p><p className="text-sm font-semibold">{formatUGX(kpi.selected.discounts)}</p></div>
+              <div><p className="text-xs text-muted-foreground">Voids / Refunds</p><p className="text-sm font-semibold">{kpi.selected.voids} / {kpi.selected.refunds}</p></div>
+            </div>
+            <Badge variant={Number(kpi.progressPercent)>=0?"success":"destructive"}>
+              {Number(kpi.progressPercent)>=0?"+":""}{kpi.progressPercent ?? 0}% recent revenue trend
+            </Badge>
+          </CardContent></Card>
+          <Card className="lg:col-span-2"><CardHeader className="pb-2"><CardTitle className="text-sm">Revenue Progress</CardTitle></CardHeader><CardContent>
+            <div className="h-[220px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={kpi.trend ?? []}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="label" fontSize={10} />
+                  <YAxis fontSize={10} tickFormatter={(v)=>`${Number(v).toLocaleString("en-UG")}`} />
+                  <Tooltip formatter={(v:any)=>formatUGX(Number(v))} />
+                  <Area type="monotone" dataKey="revenue" stroke="#16a34a" fill="#16a34a" fillOpacity={0.18} />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </CardContent></Card>
+        </div>
+      ) : cashierFilter === "all" && Array.isArray(kpi?.cashier_analytics) && kpi.cashier_analytics.length > 0 ? (
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Cashier Performance</CardTitle></CardHeader><CardContent>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="h-[220px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={(kpi.cashier_analytics ?? []).slice(0,8).map((row:any)=>({name:row.cashier_name,revenue:row.revenue,sales:row.salesCount}))}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="name" fontSize={9} />
+                  <YAxis fontSize={10} tickFormatter={(v)=>`${Number(v).toLocaleString("en-UG")}`} />
+                  <Tooltip formatter={(v:any)=>formatUGX(Number(v))} />
+                  <Area type="monotone" dataKey="revenue" stroke="#2563eb" fill="#2563eb" fillOpacity={0.18} />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="space-y-2">
+              {(kpi.cashier_analytics ?? []).slice(0,6).map((row:any)=>(
+                <button key={row.cashier_id} type="button" className="w-full rounded-md border p-2 text-left hover:bg-muted/40" onClick={()=>{setCashierFilter(row.cashier_id); setPage(1);}}>
+                  <div className="flex items-center justify-between text-sm"><span className="font-medium">{row.cashier_name}</span><span className="font-bold">{formatUGX(row.revenue)}</span></div>
+                  <div className="mt-1 text-xs text-muted-foreground">{row.salesCount} sales • Avg {formatUGX(row.avgSale)} • {row.items} items • {row.voids} voids</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </CardContent></Card>
+      ) : null}
+
       {/* Filters */}
       <Card><CardContent className="p-4 space-y-3">
         <div className="flex flex-col gap-3 md:flex-row">
           <div className="relative flex-1"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"/><Input placeholder="Search sale #, customer, phone, product, SKU, barcode, batch, cashier, payment ref..." value={q} onChange={e=>{setQ(e.target.value); setPage(1);}} className="pl-9"/></div>
-          <Button variant="outline" onClick={()=>{setQ(""); setStatus("all"); setPaymentMethod("all"); setBranchFilter("all"); setDateFrom(""); setDateTo(""); setProductFilter(""); setAmountMin(""); setAmountMax(""); setPage(1);}}>Reset</Button>
+          <Button variant="outline" onClick={()=>{setQ(""); setStatus("all"); setPaymentMethod("all"); setBranchFilter("all"); setCashierFilter("all"); setDateFrom(""); setDateTo(""); setProductFilter(""); setAmountMin(""); setAmountMax(""); setCustomerSearch(""); setPage(1);}}>Reset</Button>
         </div>
         <div className="flex flex-wrap gap-2">
           <Select value={branchFilter} onChange={e=>{setBranchFilter(e.target.value); setPage(1);}} className="w-[160px]" aria-label="Branch"><option value="all">All Branches</option>{branches.map((b:any)=><option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}</Select>
+          <Select value={cashierFilter} onChange={e=>{setCashierFilter(e.target.value); setPage(1);}} className="w-[180px]" aria-label="Cashier">
+            <option value="all">All Cashiers</option>
+            {cashiers.map((cashier:any)=><option key={cashier.id} value={cashier.id}>{cashier.full_name}{cashier.is_active===false ? " (Inactive)" : ""}</option>)}
+          </Select>
           <Select value={status} onChange={e=>{setStatus(e.target.value); setPage(1);}} className="w-[160px]"><option value="all">All Status</option><option value="COMPLETED">Completed</option><option value="HELD">Held</option><option value="VOIDED">Voided</option><option value="REFUNDED">Refunded</option></Select>
           <Select value={paymentMethod} onChange={e=>{setPaymentMethod(e.target.value); setPage(1);}} className="w-[160px]"><option value="all">All Payments</option><option value="CASH">Cash</option><option value="MOBILE_MONEY">Mobile Money</option><option value="CARD">Card</option><option value="BANK">Bank</option><option value="OTHER">Other</option></Select>
           <Input placeholder="Product ID (filter)" value={productFilter} onChange={e=>{setProductFilter(e.target.value); setPage(1);}} className="w-[160px]"/>
@@ -311,7 +385,13 @@ export default function SalesPage(){
                   <TableCell className="text-right font-mono text-xs">{formatUGX(Number(s.total))}<div className="text-[10px] text-muted-foreground">Sub {formatUGX(Number(s.subtotal))}</div></TableCell>
                   <TableCell className="text-xs"><Badge variant="outline">{(s as any).payments?.[0]?.payment_method ?? '—'}</Badge></TableCell>
                   <TableCell>{statusBadge(s.status)}</TableCell>
-                  <TableCell className="text-xs">{(s as any).profiles?.full_name ?? (s.cashier_id ? s.cashier_id.slice(0,8) : '—')}</TableCell>
+                  <TableCell className="text-xs">
+                    {(s as any).profiles?.full_name ? (
+                      <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={e=>{e.stopPropagation(); setCashierFilter(s.cashier_id); setPage(1);}}>
+                        {(s as any).profiles.full_name}
+                      </button>
+                    ) : (s.cashier_id ? s.cashier_id.slice(0,8) : '—')}
+                  </TableCell>
                   <TableCell className="text-xs">{branches.find(b=>b.id===s.branch_id)?.code ?? s.branch_id.slice(0,6)}</TableCell>
                   <TableCell className="text-right" onClick={e=>e.stopPropagation()}>
                     <div className="flex justify-end gap-1">
@@ -332,7 +412,15 @@ export default function SalesPage(){
                 <div className="flex justify-between"><span className="font-mono text-xs">{s.sale_number}</span>{statusBadge(s.status)}</div>
                 <div className="text-xs font-medium truncate" title={soldProductNames(s).join(', ')}>{productLabel(s)}</div>
                 <div className="flex justify-between text-xs"><span>{new Date(s.sold_at).toLocaleDateString()} • {s.customers?.name ?? 'Walk-in'}</span><span className="font-bold">{formatUGX(Number(s.total))}</span></div>
-                <div className="text-xs text-muted-foreground">{(s as any).sale_items?.length ?? 0} items • {(s as any).profiles?.full_name ?? (s.cashier_id ? s.cashier_id.slice(0,8) : '—')} • {branches.find(b=>b.id===s.branch_id)?.code ?? ''}</div>
+                <div className="text-xs text-muted-foreground">
+                  {(s as any).sale_items?.length ?? 0} items •
+                  {(s as any).profiles?.full_name ? (
+                    <button type="button" className="ml-1 font-medium text-primary underline-offset-2 hover:underline" onClick={e=>{e.stopPropagation(); setCashierFilter(s.cashier_id); setPage(1);}}>
+                      {(s as any).profiles.full_name}
+                    </button>
+                  ) : (s.cashier_id ? ` ${s.cashier_id.slice(0,8)} ` : ' — ')}
+                  • {branches.find(b=>b.id===s.branch_id)?.code ?? ''}
+                </div>
                 <div className="flex gap-1" onClick={e=>e.stopPropagation()}>
                   <Button size="sm" variant="outline" className="flex-1" onClick={()=>openDetail(s.id)}><Eye className="h-4 w-4 mr-1"/>View</Button>
                   {s.status==='COMPLETED' && <Button size="sm" variant="outline" onClick={()=>voidSale(s.id)}><RotateCcw className="h-4 w-4"/></Button>}
@@ -410,7 +498,7 @@ export default function SalesPage(){
                       const retQty=(detail.returns??[]).reduce((a:any,r:any)=>a,0); // placeholder, returns per sale item not per line tracked; use total returned
                       return (
                         <TableRow key={it.id}>
-                          <TableCell className="text-sm">{it.products?.name ?? it.product_id.slice(0,8)}<div className="text-xs text-muted-foreground">{it.products?.sku ?? ''} {it.products?.barcode ? `• ${it.products.barcode}`:''}</div></TableCell>
+                          <TableCell className="text-sm">{it.product_name_snapshot ?? it.products?.name ?? it.product_id?.slice(0,8) ?? "Deleted product"}<div className="text-xs text-muted-foreground">{it.products?.sku ?? ''} {it.products?.barcode ? `• ${it.products.barcode}`:''}</div></TableCell>
                           <TableCell className="font-mono text-xs">{it.batch_id?.slice(0,8)}<div className="text-[10px]">{it.product_batches?.batch_number ?? ''}</div></TableCell>
                           <TableCell className="text-xs">{it.product_batches?.expiry_date ? new Date(it.product_batches.expiry_date).toLocaleDateString() : '—'}</TableCell>
                           <TableCell className="text-right">{it.quantity}</TableCell>
@@ -437,7 +525,7 @@ export default function SalesPage(){
                 <TabsContent value="inventory" className="mt-4">
                   {(detail.stock_movements??[]).length===0 ? <p className="text-sm text-muted-foreground">No stock movements yet — sale creates movement type SALE (-qty) per batch. No direct `stock = stock - qty`.</p> :
                     <Table><TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Product</TableHead><TableHead>Batch</TableHead><TableHead>Type</TableHead><TableHead className="text-right">Qty</TableHead><TableHead>Cost</TableHead></TableRow></TableHeader><TableBody>
-                      {(detail.stock_movements??[]).map((m:any)=><TableRow key={m.id}><TableCell className="text-xs">{new Date(m.created_at).toLocaleString()}</TableCell><TableCell className="text-xs">{m.product_id?.slice(0,8)}</TableCell><TableCell className="font-mono text-xs">{m.batch_id?.slice(0,8)}</TableCell><TableCell><Badge variant="outline">{m.movement_type}</Badge></TableCell><TableCell className="text-right">{m.quantity}</TableCell><TableCell className="text-xs">{m.unit_cost ? formatUGX(Number(m.unit_cost)) : '—'}</TableCell></TableRow>)}
+                      {(detail.stock_movements??[]).map((m:any)=><TableRow key={m.id}><TableCell className="text-xs">{new Date(m.created_at).toLocaleString()}</TableCell><TableCell className="text-xs">{m.product_name_snapshot ?? m.products?.name ?? m.product_id?.slice(0,8) ?? "Deleted product"}</TableCell><TableCell className="font-mono text-xs">{m.batch_id?.slice(0,8)}</TableCell><TableCell><Badge variant="outline">{m.movement_type}</Badge></TableCell><TableCell className="text-right">{m.quantity}</TableCell><TableCell className="text-xs">{m.unit_cost ? formatUGX(Number(m.unit_cost)) : '—'}</TableCell></TableRow>)}
                     </TableBody></Table>
                   }
                   <p className="text-xs text-muted-foreground mt-2">From Sale → <a href="/inventory" className="underline">View Stock Movement</a> • From Inventory → View Sale linked via reference_id. Branch validated (Branch A sale never deducts Branch B).</p>
@@ -460,7 +548,7 @@ export default function SalesPage(){
                 </TabsContent>
 
                 <TabsContent value="receipt" className="mt-4">
-                  <ReceiptComp organization={{name: organization?.name ?? "", address: organization?.address, phone: organization?.phone, registration_number: organization?.registration_number}} branch={{name: branches.find(b=>b.id===detail.branch_id)?.name ?? "Branch"}} receipt_number={detail.sale_number} sold_at={detail.sold_at} cashier={detail.profiles?.full_name ?? detail.cashier_id} customer={detail.customers?.name} items={(detail.sale_items??[]).map((it:any)=>({name: it.products?.name ?? it.product_id.slice(0,8), quantity: it.quantity, unit_price: Number(it.unit_price), discount: Number(it.discount ?? 0), tax: Number(it.tax ?? 0), subtotal: Number(it.subtotal)}))} subtotal={Number(detail.subtotal)} discount={Number(detail.discount)} tax={Number(detail.tax)} total={Number(detail.total)} payment_method={detail.payments?.[0]?.payment_method ?? "CASH"} payment_reference={detail.payments?.[0]?.reference}/>
+                  <ReceiptComp organization={{name: organization?.name ?? "", address: organization?.address, phone: organization?.phone, registration_number: organization?.registration_number}} branch={{name: branches.find(b=>b.id===detail.branch_id)?.name ?? "Branch"}} receipt_number={detail.sale_number} sold_at={detail.sold_at} cashier={detail.profiles?.full_name ?? detail.cashier_id} customer={detail.customers?.name} items={(detail.sale_items??[]).map((it:any)=>({name: it.product_name_snapshot ?? it.products?.name ?? it.product_id?.slice(0,8) ?? "Deleted product", quantity: it.quantity, unit_price: Number(it.unit_price), discount: Number(it.discount ?? 0), tax: Number(it.tax ?? 0), subtotal: Number(it.subtotal)}))} subtotal={Number(detail.subtotal)} discount={Number(detail.discount)} tax={Number(detail.tax)} total={Number(detail.total)} payment_method={detail.payments?.[0]?.payment_method ?? "CASH"} payment_reference={detail.payments?.[0]?.reference}/>
                   <Button onClick={printReceipt} className="w-full mt-3"><Printer className="h-4 w-4 mr-2"/>Print (58/80mm) — EFRIS QR placeholder</Button>
                 </TabsContent>
               </Tabs>

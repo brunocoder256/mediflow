@@ -104,7 +104,8 @@ export async function getLowStockItems() {
     const { data, error } = await sb.from('product_batches')
         .select(`
             *,
-            products(id, name, reorder_level)
+            products(id, name, sku, barcode, reorder_level),
+            branches(id, name)
         `)
         .eq('is_active', true)
         .order('quantity_available');
@@ -121,7 +122,11 @@ export async function getExpiringItems(days: number = 90) {
     const sb = await getSB();
     const threshold = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
     const { data, error } = await sb.from('product_batches')
-        .select('*')
+        .select(`
+            *,
+            products(id, name, sku, barcode, reorder_level),
+            branches(id, name)
+        `)
         .lte('expiry_date', threshold)
         .gt('expiry_date', new Date().toISOString())
         .eq('is_active', true)
@@ -133,7 +138,11 @@ export async function getExpiringItems(days: number = 90) {
 export async function getExpiredItems() {
     const sb = await getSB();
     const { data, error } = await sb.from('product_batches')
-        .select('*')
+        .select(`
+            *,
+            products(id, name, sku, barcode, reorder_level),
+            branches(id, name)
+        `)
         .lte('expiry_date', new Date().toISOString())
         .eq('is_active', true)
         .order('expiry_date');

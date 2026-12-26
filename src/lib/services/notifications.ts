@@ -190,14 +190,14 @@ export async function notifySaleCreated(saleId: string): Promise<number> {
   const admin = createAdminSupabaseClient();
   const { data: sale, error: saleError } = await admin
     .from("sales")
-    .select("id, sale_number, total, organization_id, branch_id, cashier_id, sale_items(product_id, quantity, products(name))")
+    .select("id, sale_number, total, organization_id, branch_id, cashier_id, sale_items(product_id, quantity, product_name_snapshot, products(name))")
     .eq("id", saleId)
     .maybeSingle();
   if (saleError || !sale) return 0;
 
   const productNames = [...new Set(
     ((sale as any).sale_items ?? [])
-      .map((it: any) => it.products?.name)
+      .map((it: any) => it.products?.name ?? it.product_name_snapshot)
       .filter(Boolean),
   )] as string[];
   const shown = productNames.slice(0, 3).join(", ");

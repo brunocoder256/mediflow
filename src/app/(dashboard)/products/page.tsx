@@ -2,8 +2,8 @@
 import * as React from "react";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { cachedFetch, invalidateCache } from "@/lib/offline/cached-fetch";
-import { queueProductCreate, queueProductUpdate, queueProductToggle } from "@/lib/offline/sync";
-import { usePendingProducts, isPendingRow } from "@/lib/offline/pending-overlay";
+import { queueProductCreate, queueProductUpdate, queueProductDelete, removeCachedProduct } from "@/lib/offline/sync";
+import { usePendingProducts, usePendingDeletedProductIds, isPendingRow } from "@/lib/offline/pending-overlay";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,6 +33,12 @@ const twoYearsFromNow = (() => {
   d.setFullYear(d.getFullYear() + 2);
   return localDateStr(d);
 })();
+function signalProductDataChanged(id?: string) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem("mediflow:product-data-changed", JSON.stringify({ id, at: Date.now() }));
+  } catch {}
+}
 
 // Types
 type ProductRow = {
@@ -72,6 +78,7 @@ export default function ProductsPage(){
   const { isOnline } = useOnlineStatus();
   const { me } = useSessionContext();
   const pendingProducts = usePendingProducts();
+const pendingDeletedIds = usePendingDeletedProductIds();
   const [allProducts,setAllProducts]=React.useState<ProductRow[]>([]);
   const [loading,setLoading]=React.useState(true);
   const [searchQuery,setSearchQuery]=React.useState("");
@@ -97,8 +104,10 @@ const [showImport,setShowImport]=React.useState(false);
 const [importRows,setImportRows]=React.useState<any[]>([]);
 const [importErrors,setImportErrors]=React.useState<any[]>([]);
 const [importing,setImporting]=React.useState(false);
+const [importProgress,setImportProgress]=React.useState<{done:number,total:number}|null>(null);
   const [canViewCost,setCanViewCost]=React.useState(true);
   const [canCorrectExpiry,setCanCorrectExpiry]=React.useState(false);
+  const [canEditBatchNumber,setCanEditBatchNumber]=React.useState(false);
   const [correctingBatch,setCorrectingBatch]=React.useState<ExpiryBatch|null>(null);
   const [editingId,setEditingId]=React.useState<string|null>(null);
 
@@ -155,7 +164,7 @@ const [importing,setImporting]=React.useState(false);
   // Client-side search + filter: rankProducts gives relevance ranking (same as POS),
   // works offline against the cached full catalog.
   const allProductsFiltered = React.useMemo(()=>{
-    let list = allProducts;
+    let list = allProducts.filter(p=> !pendingDeletedIds.has(p.id));
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(categoryFilter);
     if(categoryFilter!=="all" && isUuid) list = list.filter(p=> (p as any).category_id === categoryFilter);
     if(categoryFilter!=="all" && !isUuid) list = list.filter((p:any)=> (p.categories?.name || "").toLowerCase() === categoryFilter.toLowerCase());
@@ -167,7 +176,7 @@ const [importing,setImporting]=React.useState(false);
     const q = debouncedSearch.trim();
     if(q) list = rankProducts(list, q);
     return list;
-  },[allProducts, debouncedSearch, categoryFilter, typeFilter, statusFilter, supplierFilter, lowStockOnly, expiringOnly]);
+  },[allProducts, pendingDeletedIds, debouncedSearch, categoryFilter, typeFilter, statusFilter, supplierFilter, lowStockOnly, expiringOnly]);
 
   // When online and local search yields no results, fall back to server search
   // (catches products added after the catalog snapshot or not yet cached).
@@ -211,6 +220,7 @@ const [importing,setImporting]=React.useState(false);
     setCanViewCost(roles.some((role) => ["Owner","Administrator","Manager"].includes(String(role))));
     const perms = Array.isArray(me?.permissions) ? me.permissions : [];
     setCanCorrectExpiry(perms.includes(EXPIRY_CORRECTION_PERMISSION));
+    setCanEditBatchNumber(perms.includes("inventory.adjust") || perms.includes("products.edit"));
   },[me]);
 
   // Load reference data
@@ -407,6 +417,7 @@ const [importing,setImporting]=React.useState(false);
       setForm({ name:"", generic_name:"", brand_name:"", sku:"", barcode:"", product_type:"Human Medicine", category_id:"", unit_id:"", description:"", alternative_names:"", strength:"", strength_unit:"", dosage_form:"", route:"", pack_size:"", units_per_pack:"", manufacturer:"", country_of_origin:"", registration_number:"", classification:"OTC", reorder_level:10, min_stock:0, max_stock:"", reorder_quantity:"", storage_location:"", shelf:"", rack:"", bin:"", track_batch:true, track_expiry:true, fefo_enabled:true, allow_negative_stock:false, default_purchase_cost:"", default_selling_price:"", min_selling_price:"", tax_category:"standard", tax_inclusive:false, preferred_supplier_id:"", supplier_product_code:"", opening_enabled:true, opening_quantity:"", opening_batch_number:"", opening_expiry_date:twoYearsFromNow, stock_quantity:"", original_stock_quantity:"" });
       invalidateCache("/api/products");
       invalidateCache("/api/inventory");
+      signalProductDataChanged(editingId ?? undefined);
       fetchProducts();
       if(editingId) alert("Product updated");
     }catch(e:any){ alert(e.message); } finally{ setSaving(false); }
@@ -415,7 +426,7 @@ const [importing,setImporting]=React.useState(false);
   async function openDetail(id:string){
     setDetailId(id); setShowDetail(true);
     try{
-      const res:any=await cachedFetch(`/api/products?id=${id}`);
+      const res:any=await cachedFetch(`/api/products?id=${id}`, undefined, isOnline ? { forceNetwork: true, staleWhileRevalidateMs: 0 } : { staleWhileRevalidateMs: 0 });
       setDetail(res && res.product ? res : null);
     }catch{ setDetail(null); }
   }
@@ -430,24 +441,35 @@ const [importing,setImporting]=React.useState(false);
       invalidateCache("/api/reports"),
     ]);
     fetchProducts();
-    if(productId) openDetail(productId);
+    if(productId){
+      try{
+        const res:any=await cachedFetch(`/api/products?id=${productId}`, undefined, isOnline ? { forceNetwork: true, staleWhileRevalidateMs: 0 } : { staleWhileRevalidateMs: 0 });
+        if(res && res.product) setDetail(res);
+      }catch{}
+    }
   }
-  async function handleDeactivate(id:string, active:boolean){
-    if(!confirm(active ? "Deactivate product? Historical transactions remain intact." : "Reactivate product?")) return;
-    const action= active ? "deactivate" : "reactivate";
+  async function handleDelete(id:string, name:string){
+    if(!confirm(`Permanently delete "${name}"? This removes the product, all batches and stock from the database, records an inventory deduction, and detaches historical transaction lines while preserving their totals and names. This cannot be undone.`)) return;
     if (!isOnline) {
-      await queueProductToggle(id, active);
-      alert(active ? "Deactivation queued offline — will sync when you reconnect." : "Reactivation queued offline — will sync when you reconnect.");
+      await queueProductDelete(id);
+      alert("Deletion queued offline — will sync when you reconnect.");
       return;
     }
-    const res=await fetch("/api/products", {method:"PATCH", headers:{"Content-Type":"application/json"}, body: JSON.stringify({id, action})});
+    const res=await fetch("/api/products", {method:"PATCH", headers:{"Content-Type":"application/json"}, body: JSON.stringify({id, action:"delete"})});
     const j=await res.json();
     if(!res.ok) return alert(j.error);
-    invalidateCache("/api/products");
+    await Promise.all([
+      invalidateCache("/api/products"),
+      invalidateCache("/api/inventory"),
+      invalidateCache("/api/reports"),
+      invalidateCache("/api/dashboard"),
+      invalidateCache("/api/stock-movements"),
+    ]);
+    try { await removeCachedProduct(id); } catch {}
     fetchProducts();
   }
 
-  function handleEdit(p:ProductRow){
+  async function handleEdit(p:ProductRow){
     setEditingId(p.id);
     setForm({
       name:p.name, generic_name:p.generic_name||"", brand_name:p.brand_name||"", sku:p.sku||"", barcode:p.barcode||"", product_type:(p as any).product_type||"Human Medicine", category_id:(p as any).category_id||"", unit_id:(p as any).unit_id||"", description:(p as any).description||"", alternative_names:(p as any).alternative_names||"",
@@ -460,6 +482,10 @@ const [importing,setImporting]=React.useState(false);
       stock_quantity: p.totalStock != null ? String(p.totalStock) : "", original_stock_quantity: p.totalStock != null ? String(p.totalStock) : ""
     });
     setAddStep(1); setShowAdd(true);
+    try{
+      const res:any=await cachedFetch(`/api/products?id=${p.id}`, undefined, isOnline ? { forceNetwork: true, staleWhileRevalidateMs: 0 } : { staleWhileRevalidateMs: 0 });
+      if(res && res.product) setDetail(res);
+    }catch{}
   }
 
   function downloadTemplate(){
@@ -610,6 +636,7 @@ const [importing,setImporting]=React.useState(false);
       quantity:r.quantity,
     }));
     setImporting(true);
+    setImportProgress({done:0,total:rowsForImport.length});
     try {
       if (!isOnline) {
         for (const row of rowsForImport) { await queueProductCreate(row as any); }
@@ -617,20 +644,37 @@ const [importing,setImporting]=React.useState(false);
         setShowImport(false); setImportRows([]); setImportErrors([]);
         return;
       }
-      const res=await fetch("/api/products", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action:"bulk_import", rows: rowsForImport})});
-      const j=await res.json().catch(()=>({}));
-      if(!res.ok){
-        alert(j.error || "Import failed. Please try again.");
-        return;
+      const CHUNK_SIZE = 20;
+      let succeeded = 0; let failed = 0; let stopped = false;
+      const allErrors:any[] = [];
+      for(let offset=0; offset<rowsForImport.length; offset+=CHUNK_SIZE){
+        const chunk = rowsForImport.slice(offset, offset+CHUNK_SIZE);
+        const controller = new AbortController();
+        const timer = setTimeout(()=>controller.abort(), 60000);
+        try {
+          const res = await fetch("/api/products", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action:"bulk_import", rows: chunk}), signal: controller.signal});
+          const j = await res.json().catch(()=>({}));
+          if(!res.ok) throw new Error(j.error || `Import failed (server error ${res.status})`);
+          succeeded += Number(j.success||0);
+          failed += Number(j.failed||0);
+          for(const e of (Array.isArray(j.errors)?j.errors:[])) allErrors.push({...e, row: Number(e.row||0)+offset});
+          setImportProgress({done: Math.min(offset+chunk.length, rowsForImport.length), total: rowsForImport.length});
+        } catch (err:any) {
+          failed += chunk.length;
+          allErrors.push({row: offset+1, name: chunk[0]?.name||"", error: err?.name==="AbortError" ? "Request timed out" : (err?.message || "Network error while importing products.")});
+          stopped = true;
+          break;
+        } finally { clearTimeout(timer); }
       }
-      const errDetail = Array.isArray(j.errors) && j.errors.length ? "\n" + j.errors.slice(0,5).map((e:any)=>`Row ${e.row} (${e.name||""}): ${e.error}`).join("\n") + (j.errors.length>5?`\n...and ${j.errors.length-5} more`:"") : "";
-      alert(`Imported ${j.success||0} succeeded, ${j.failed||0} failed${errDetail}`);
-      if((j.success||0)>0){ invalidateCache("/api/products"); fetchProducts(); }
-      if((j.failed||0)===0){ setShowImport(false); setImportRows([]); setImportErrors([]); }
+      const errDetail = allErrors.length ? "\n" + allErrors.slice(0,5).map((e:any)=>`Row ${e.row} (${e.name||""}): ${e.error}`).join("\n") + (allErrors.length>5?`\n...and ${allErrors.length-5} more`:"") : "";
+      alert(`${stopped ? "Import stopped early. " : ""}${succeeded} succeeded, ${failed} failed${errDetail}${stopped ? "\nCheck the product list before retrying to avoid duplicates." : ""}`);
+      if(succeeded>0){ invalidateCache("/api/products"); fetchProducts(); }
+      if(!stopped && failed===0){ setShowImport(false); setImportRows([]); setImportErrors([]); }
     } catch (err:any) {
       alert(err?.message || "Network error while importing products.");
     } finally {
       setImporting(false);
+      setImportProgress(null);
     }
   }
 
@@ -642,7 +686,7 @@ const [importing,setImporting]=React.useState(false);
     <div className="space-y-6">
       {!isOnline && (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-          You are offline. Product changes (add, edit, deactivate) will be saved locally and synced automatically when you reconnect. You can continue viewing the last-synced catalog.
+          You are offline. Product changes (add, edit, delete) will be saved locally and synced automatically when you reconnect. You can continue viewing the last-synced catalog.
         </div>
       )}
       <PageHeader icon={Package} title="Products" description="Pharmacy Product Master & Catalog — single source of truth for POS, Inventory, Purchases, Reports">
@@ -741,7 +785,7 @@ const [importing,setImporting]=React.useState(false);
                           <div className="flex justify-end gap-1">
                             <Button variant="ghost" size="icon" disabled={pending} title={pending?"Pending sync": undefined} onClick={()=>openDetail(p.id)} aria-label="View"><Eye className="h-4 w-4"/></Button>
                             <Button variant="ghost" size="icon" disabled={pending} title={pending?"Pending sync": undefined} onClick={()=>handleEdit(p as any)} aria-label="Edit"><Edit className="h-4 w-4"/></Button>
-                            <Button variant="ghost" size="icon" disabled={pending} title={pending?"Pending sync": undefined} onClick={()=>handleDeactivate(p.id, p.is_active)} aria-label={p.is_active?"Deactivate":"Reactivate"}>{p.is_active ? <Trash2 className="h-4 w-4"/> : <History className="h-4 w-4"/>}</Button>
+                            <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" disabled={pending} title={pending?"Pending sync":"Delete permanently"} onClick={()=>handleDelete(p.id, p.name)} aria-label="Delete"><Trash2 className="h-4 w-4"/></Button>
                           </div>
                         </TableCell>
                       </TableRow>
@@ -762,7 +806,7 @@ const [importing,setImporting]=React.useState(false);
                       {(p as any).units?.name || sellingUnitName((p as any).unit_id) ? <div className="text-xs text-muted-foreground">Selling unit: <strong>{(p as any).units?.name || sellingUnitName((p as any).unit_id)}</strong></div> : null}
                       <div className="flex flex-wrap gap-1"><StockBadge stock={p.totalStock??0} reorder={p.reorder_level} expiring={(p as any).expiringQty??0}/> {(p as any).expiringQty>0 && <ExpiryRisk qty={(p as any).expiringQty}/>}</div>
                       <div className="flex justify-between text-sm"><span>Stock: <strong>{p.totalStock ?? 0}</strong></span><span>{(p as any).default_selling_price ? `UGX ${Number((p as any).default_selling_price).toLocaleString()}`:"—"}</span></div>
-                      <div className="flex gap-1"><Button size="sm" variant="outline" className="flex-1" disabled={pending} title={pending?"Pending sync": undefined} onClick={()=>openDetail(p.id)}><Eye className="h-4 w-4 mr-1"/>View</Button><Button size="sm" variant="outline" className="flex-1" disabled={pending} title={pending?"Pending sync": undefined} onClick={()=>handleEdit(p as any)}><Edit className="h-4 w-4 mr-1"/>Edit</Button><Button size="sm" variant="outline" className="flex-1 text-destructive hover:text-destructive" disabled={pending} title={pending?"Pending sync": undefined} onClick={()=>handleDeactivate(p.id, p.is_active)}>{p.is_active ? <><Trash2 className="h-4 w-4 mr-1"/>Delete</> : <><History className="h-4 w-4 mr-1"/>Reactivate</>}</Button></div>
+                      <div className="flex gap-1"><Button size="sm" variant="outline" className="flex-1" disabled={pending} title={pending?"Pending sync": undefined} onClick={()=>openDetail(p.id)}><Eye className="h-4 w-4 mr-1"/>View</Button><Button size="sm" variant="outline" className="flex-1" disabled={pending} title={pending?"Pending sync": undefined} onClick={()=>handleEdit(p as any)}><Edit className="h-4 w-4 mr-1"/>Edit</Button><Button size="sm" variant="outline" className="flex-1 text-destructive hover:text-destructive" disabled={pending} title={pending?"Pending sync":"Delete permanently"} onClick={()=>handleDelete(p.id, p.name)}><Trash2 className="h-4 w-4 mr-1"/>Delete</Button></div>
                     </CardContent>
                   </Card>
                 );})}
@@ -969,7 +1013,7 @@ const [importing,setImporting]=React.useState(false);
                 <div><Label>Tax Category</Label><Select value={form.tax_category} onChange={e=>setForm({...form, tax_category:e.target.value})}><option value="standard">Standard</option><option value="zero">Zero</option><option value="exempt">Exempt</option></Select></div>
                 <label className="flex items-center gap-2 text-sm mt-6"><input type="checkbox" checked={form.tax_inclusive} onChange={e=>setForm({...form, tax_inclusive:e.target.checked})}/> Tax Inclusive</label>
               </div>
-              <p className="text-xs text-muted-foreground">Historical sales preserve transaction price — changing master price does not rewrite COGS.</p>
+              <p className="text-xs text-muted-foreground">Changing the selling price updates the price on all active stock batches and takes effect in POS immediately. Historical sales preserve their original transaction price — COGS is not rewritten.</p>
             </div>
           )}
 
@@ -985,7 +1029,60 @@ const [importing,setImporting]=React.useState(false);
           {addStep===6 && (
             <div className="space-y-3 text-sm">
               <Card><CardContent className="p-4 space-y-1"><p><strong>Name:</strong> {form.name} {form.strength && `${form.strength}${form.strength_unit}`} ({form.dosage_form||"—"})</p><p><strong>SKU:</strong> {form.sku||"—"} • <strong>Barcode:</strong> {form.barcode||"—"} • <strong>Type:</strong> {form.product_type}</p><p><strong>Category:</strong> {categoryOptions.find((c:any)=>c.id===form.category_id)?.name || form.category_id || "—"} • <strong>Manuf:</strong> {form.manufacturer||"—"} • <strong>Reg:</strong> {form.registration_number||"—"}</p><p><strong>Selling Unit:</strong> {sellingUnitName(form.unit_id) || "—"}</p><p><strong>Stock:</strong> Reorder {form.reorder_level} • Min {form.min_stock} • Max {form.max_stock||"—"} • Loc {form.storage_location||"—"} {form.shelf&&`S:${form.shelf}`} </p><p><strong>Pricing:</strong> Cost {form.default_purchase_cost||"—"} • Sell {form.default_selling_price||"—"} • Tax {form.tax_category}</p><p><strong>Supplier:</strong> {suppliers.find(s=>s.id===form.preferred_supplier_id)?.name||"—"}</p>{!editingId && form.opening_enabled && Number(form.opening_quantity)>0 && <p><strong>Opening stock:</strong> {form.opening_quantity} units{form.opening_batch_number?` · Batch ${form.opening_batch_number}`:''} · Exp {form.opening_expiry_date||"auto +2y"}</p>}{editingId && String(form.stock_quantity).trim()!=="" && <p><strong>Stock quantity:</strong> {form.stock_quantity} units {Number(form.stock_quantity)!==Number(form.original_stock_quantity) ? `(adjusting from ${form.original_stock_quantity||0})` : `(unchanged)`}</p>}</CardContent></Card>
-              <p className="text-xs text-muted-foreground">Review — go back to edit any step. Saving creates the product; if opening stock was set it also creates a FEFO batch, immediately sellable in POS. Without it, stock stays 0 until a purchase is received.</p>
+
+              {editingId && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm">Batches / Expiry Dates</CardTitle>
+                    <CardDescription>Edit batch number or correct expiry from the same product edit flow.</CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-2">
+                    {(detail?.product?.id === editingId ? (detail?.batches ?? []) : []).length === 0 ? (
+                      <p className="text-xs text-muted-foreground">{detail?.product?.id === editingId ? "No batches for this product." : "Loading batches..."}</p>
+                    ) : (
+                      <div className="space-y-2 max-h-64 overflow-auto pr-1">
+                        {(detail?.batches ?? []).map((b:any)=> (
+                          <div key={b.id} className="grid gap-2 md:grid-cols-[1fr_180px_auto] items-end border rounded p-2">
+                            <div>
+                              <Label className="text-xs">Batch Number</Label>
+                              <Input value={b.batch_number ?? ""} disabled={!canEditBatchNumber || !!b._savingBatch || !isOnline} onChange={e=>setDetail((d:any)=> d ? ({...d, batches: (d.batches||[]).map((x:any)=> x.id===b.id ? {...x, batch_number: e.target.value} : x)}) : d)} />
+                              <p className="text-[10px] text-muted-foreground mt-1">Qty {Number(b.quantity_available ?? 0)} · Current expiry {formatExpiryDate(b.expiry_date)}</p>
+                            </div>
+                            <div>
+                              <Label className="text-xs">Expiry Date</Label>
+                              <Input type="date" value={String(b.expiry_date ?? "").slice(0,10)} disabled readOnly />
+                            </div>
+                            <div className="flex gap-2 flex-wrap">
+                              <Button size="sm" variant="outline" disabled={!canEditBatchNumber || !isOnline || !!b._savingBatch} onClick={async()=>{
+                                const next = String(b.batch_number ?? "").trim();
+                                if(!next) return alert("Batch number is required");
+                                setDetail((d:any)=> d ? ({...d, batches: d.batches.map((x:any)=> x.id===b.id ? {...x, _savingBatch:true} : x)}) : d);
+                                try{
+                                  const res = await fetch('/api/batches/update', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id: b.id, batch_number: next }) });
+                                  const j = await res.json().catch(()=>({}));
+                                  if(!res.ok) throw new Error(j.error || 'Failed to save batch');
+                                  await Promise.all([
+                                    invalidateCache(editingId ? "/api/products?id=" + editingId : "/api/products"),
+                                    invalidateCache("/api/products"),
+                                    invalidateCache("/api/inventory"),
+                                  ]);
+                                  fetchProducts();
+                                  alert('Batch number updated');
+                                }catch(e:any){ alert(e?.message || 'Failed to save batch'); }
+                                finally{ setDetail((d:any)=> d ? ({...d, batches: d.batches.map((x:any)=> x.id===b.id ? {...x, _savingBatch:false} : x)}) : d); }
+                              }}>{b._savingBatch ? 'Saving...' : 'Save Batch No.'}</Button>
+                              <Button size="sm" variant="outline" disabled={!canCorrectExpiry || !isOnline} onClick={()=>setCorrectingBatch(b)}>Correct Expiry</Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <p className="text-[10px] text-muted-foreground">Batch number edits are permission-controlled and audited. Expiry changes require the audited correction flow (reason required). To change stock quantity, use the Stock Quantity field above.</p>
+                  </CardContent>
+                </Card>
+              )}
+
+              <p className="text-xs text-muted-foreground">Review - go back to edit any step. Saving updates the product master fields. Price changes reprice active batches for POS; historical sales keep their original price.</p>
             </div>
           )}
 
@@ -1010,7 +1107,7 @@ const [importing,setImporting]=React.useState(false);
               <p><strong>Duplicates:</strong> if a product name already exists, you will be asked to skip it. SKU/Barcode must be unique when provided. Rows with errors are skipped.</p>
             </CardContent></Card>
             {importRows.length>0 && <Card><CardContent className="p-4"><p className="text-sm mb-2">Preview: {importRows.length} rows - Valid: {importRows.length - importErrors.filter((e:any)=>e.row>0).length} - Errors: {importErrors.filter((e:any)=>e.row>0).length}</p><div className="max-h-40 overflow-auto border rounded">{importRows.slice(0,8).map((r:any,i:number)=>{ const rowErr=importErrors.find((e:any)=>e.row===i+2); return <div key={i} className="text-xs p-1 border-b">{r.name || "(missing name)"}{r.selling_unit ? ` - ${r.selling_unit}` : ""}{r.quantity ? ` - Qty ${r.quantity}` : ""}{r.selling_price ? ` - Price ${r.selling_price}` : ""} {rowErr && <Badge variant="destructive">Error</Badge>}</div>; })}</div>{importErrors.length>0 && <div className="mt-2 space-y-1">{importErrors.map((e:any,i:number)=><p key={i} className="text-xs text-destructive">Row {e.row}: {e.error}</p>)}</div>}</CardContent></Card>}
-            <div className="flex gap-2"><Button variant="outline" onClick={()=>{ setShowImport(false); setImportRows([]); setImportErrors([]); }} disabled={importing}>Cancel</Button><Button onClick={commitImport} disabled={importing || importRows.length===0}>{importing ? "Importing..." : `Import Valid (${Math.max(0, importRows.length - importErrors.filter((e:any)=>e.row>0).length)})`}</Button></div>
+            <div className="flex gap-2"><Button variant="outline" onClick={()=>{ setShowImport(false); setImportRows([]); setImportErrors([]); }} disabled={importing}>Cancel</Button><Button onClick={commitImport} disabled={importing || importRows.length===0}>{importing ? `Importing...${importProgress ? ` (${importProgress.done}/${importProgress.total})` : ""}` : `Import Valid (${Math.max(0, importRows.length - importErrors.filter((e:any)=>e.row>0).length)})`}</Button></div>
           </div>
         </DialogContent>
       </Dialog>

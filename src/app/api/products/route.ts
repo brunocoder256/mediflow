@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getProducts, searchProducts, createProduct, updateProduct, deactivateProduct } from '@/lib/services/products';
+import { getProducts, searchProducts, createProduct, updateProduct, deleteProduct, deactivateProduct } from '@/lib/services/products';
 import { sanitizeError } from '@/lib/security';
 
 export async function GET(request: Request) {
@@ -88,6 +88,10 @@ export async function PATCH(request: Request) {
         const body = await request.json();
         const { id, action, ...patch } = body;
         if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 });
+        if (action === 'delete') {
+            const data = await deleteProduct(id);
+            return NextResponse.json(data);
+        }
         if (action === 'deactivate') {
             const data = await deactivateProduct(id);
             return NextResponse.json(data);
@@ -101,6 +105,19 @@ export async function PATCH(request: Request) {
         return NextResponse.json(data);
     } catch (e: any) {
         console.error('[products] PATCH error:', e?.message);
+        return NextResponse.json({ error: sanitizeError(e?.message ?? '') }, { status: 400 });
+    }
+}
+
+export async function DELETE(request: Request) {
+    try {
+        const { searchParams } = new URL(request.url);
+        const id = searchParams.get('id');
+        if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 });
+        const data = await deleteProduct(id);
+        return NextResponse.json(data);
+    } catch (e: any) {
+        console.error('[products] DELETE error:', e?.message);
         return NextResponse.json({ error: sanitizeError(e?.message ?? '') }, { status: 400 });
     }
 }

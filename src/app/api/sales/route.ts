@@ -27,10 +27,31 @@ export async function GET(request: Request) {
         const category_id = searchParams.get('category_id') ?? undefined;
         const amount_min = searchParams.get('amount_min') ? Number(searchParams.get('amount_min')) : undefined;
         const amount_max = searchParams.get('amount_max') ? Number(searchParams.get('amount_max')) : undefined;
+        const cashiers = searchParams.get('cashiers');
+
+        if (cashiers === '1') {
+            const { getSalesCashiers } = await import('@/lib/services/sales');
+            const data = await getSalesCashiers();
+            return NextResponse.json(data);
+        }
 
         if (kpi === '1'){
             const { getSalesKPIs } = await import('@/lib/services/sales');
-            const data = await getSalesKPIs(branch_id);
+            const data = await getSalesKPIs({
+                branch_id,
+                cashier_id,
+                status,
+                payment_method,
+                date_from,
+                date_to,
+                customer_id,
+                product_id,
+                batch_id,
+                category_id,
+                amount_min,
+                amount_max,
+                search,
+            });
             return NextResponse.json(data);
         }
 

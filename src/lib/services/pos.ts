@@ -261,7 +261,7 @@ export async function createSaleTransaction(input:{
 
 export async function getHeldSales(branchId:string){
   const sb:any=await getSB();
-  const {data}=await sb.from('sales').select('id, sale_number, customer_id, total, sold_at, sale_items(product_id, quantity, unit_price, products(name))').eq('branch_id',branchId).eq('status','HELD').order('sold_at',{ascending:false});
+  const {data}=await sb.from('sales').select('id, sale_number, customer_id, total, sold_at, sale_items(product_id, quantity, unit_price, product_name_snapshot, products(name))').eq('branch_id',branchId).eq('status','HELD').order('sold_at',{ascending:false});
   return data ?? [];
 }
 export async function resumeHeldSale(saleId:string){

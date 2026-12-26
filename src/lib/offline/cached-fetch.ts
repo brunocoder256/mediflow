@@ -36,11 +36,15 @@ async function readCache<T>(url: string, scope: string, generation: number): Pro
     if (!isIdentityCurrent(scope, generation)) return undefined;
     if (exact) return exact.payload as T;
 
+    // Only fall back to a prefix match for bare endpoints (no query). Query URLs
+    // (e.g. ?id=...) must not reuse a different query's cached payload.
+    if (url.includes("?")) return undefined;
+
     const prefix = url.split("?")[0];
     const candidates = await db.dataCache.where("url").startsWith(prefix).toArray();
     if (!isIdentityCurrent(scope, generation)) return undefined;
     const match = candidates
-      .filter((entry) => entry.scope === scope && entry.payload !== undefined)
+      .filter((entry) => entry.scope === scope && entry.payload !== undefined && !entry.url.includes("?"))
       .sort((a, b) => new Date(b.cached_at).getTime() - new Date(a.cached_at).getTime())[0];
     return match ? (match.payload as T) : undefined;
   } catch {
@@ -120,10 +124,6 @@ export async function cachedFetch<T = unknown>(
     if (cached !== undefined) return cached;
     throw new Error("Offline account-scoped cached copy is not available.");
   }
-  if (!isServerReachable()) {
-    if (cached !== undefined) return cached;
-    throw new Error("Offline and no account-scoped cached copy is available.");
-  }
 
   const network = (async () => {
     const response = await fetchForSession(url, { ...init, cache: "no-store" }, generation);
@@ -133,6 +133,23 @@ export async function cachedFetch<T = unknown>(
     await writeCache(url, data, scope, generation);
     return data;
   })();
+
+  // When the connectivity probe says "unreachable", still attempt the network for
+  // explicit force-refresh requests (avoids false negatives pinning stale cache),
+  // but fall back to cache on failure.
+  if (!isServerReachable()) {
+    if (options.forceNetwork) {
+      try {
+        return await network;
+      } catch (error) {
+        if (!isIdentityCurrent(scope, generation)) throw new Error("Account changed while loading private data.");
+        if (cached !== undefined) return cached;
+        throw error;
+      }
+    }
+    if (cached !== undefined) return cached;
+    throw new Error("Offline and no account-scoped cached copy is available.");
+  }
 
   try {
     if (cached !== undefined && !options.forceNetwork) {

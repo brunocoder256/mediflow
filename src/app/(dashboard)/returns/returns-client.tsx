@@ -482,7 +482,7 @@ export default function ReturnsPage(){
                           const max=Number(it.quantity);
                           return (
                             <TableRow key={it.id}>
-                              <TableCell className="text-sm">{it.products?.name ?? it.product_id.slice(0,8)}<div className="text-xs text-muted-foreground">{it.products?.sku ?? ''} • UGX {Number(it.unit_price).toLocaleString()}</div></TableCell>
+                              <TableCell className="text-sm">{it.product_name_snapshot ?? it.products?.name ?? it.product_id?.slice(0,8) ?? "Deleted product"}<div className="text-xs text-muted-foreground">{it.products?.sku ?? ''} • UGX {Number(it.unit_price).toLocaleString()}</div></TableCell>
                               <TableCell className="font-mono text-xs">{it.batch_id?.slice(0,8)}</TableCell>
                               <TableCell className="text-right">{max}</TableCell>
                               <TableCell><Input type="number" min={0} max={max} value={saleQty[it.id] ?? 0} onChange={e=>setSaleQty(s=>({...s, [it.id]: Math.min(max, Math.max(0, Number(e.target.value)))}))} className="w-20"/></TableCell>
@@ -511,7 +511,7 @@ export default function ReturnsPage(){
                           const ord=Number(it.quantity_ordered ?? it.quantity ?? 0); const recv=Number(it.quantity_received ?? ord);
                           return (
                             <TableRow key={it.id}>
-                              <TableCell className="text-sm">{it.products?.name ?? it.product_id.slice(0,8)}<div className="text-xs">Cost UGX {Number(it.unit_cost).toLocaleString()}</div></TableCell>
+                              <TableCell className="text-sm">{it.product_name_snapshot ?? it.products?.name ?? it.product_id?.slice(0,8) ?? "Deleted product"}<div className="text-xs">Cost UGX {Number(it.unit_cost).toLocaleString()}</div></TableCell>
                               <TableCell className="text-xs">{(poDetail.batches??[]).find((b:any)=>b.product_id===it.product_id)?.batch_number ?? '—'}</TableCell>
                               <TableCell className="text-right text-xs">{ord}/{recv}</TableCell>
                               <TableCell><Input type="number" min={0} max={recv} value={prQty[it.id] ?? 0} onChange={e=>setPrQty(s=>({...s, [it.id]: Math.min(recv, Math.max(0, Number(e.target.value)))}))} className="w-20"/></TableCell>
@@ -581,7 +581,7 @@ export default function ReturnsPage(){
                   {detailTab==='items' && (
                     <Table><TableHeader><TableRow><TableHead>Product</TableHead><TableHead>Batch</TableHead><TableHead>Expiry</TableHead><TableHead className="text-right">Qty</TableHead><TableHead className="text-right">Unit</TableHead><TableHead>Reason</TableHead><TableHead>Condition/Dest</TableHead></TableRow></TableHeader><TableBody>
                       {(detailData.return_items ?? detailData.purchase_return_items ?? []).map((it:any)=>(
-                        <TableRow key={it.id}><TableCell className="text-sm">{it.products?.name ?? it.product_id?.slice(0,8)}<div className="text-xs text-muted-foreground">{it.products?.sku ?? ''}</div></TableCell><TableCell className="font-mono text-xs">{it.batch_id?.slice(0,8)}<div className="text-[10px]">{it.batch_number ?? ''}</div></TableCell><TableCell className="text-xs">{it.expiry_date ?? it.batches?.expiry_date ?? '—'}</TableCell><TableCell className="text-right">{it.quantity}</TableCell><TableCell className="text-right">UGX {Number(it.amount ? Number(it.amount)/Number(it.quantity) : it.unit_cost ?? 0).toLocaleString()}</TableCell><TableCell className="text-xs">{it.reason_category ?? it.reason ?? '—'}</TableCell><TableCell className="text-xs">{it.condition ?? it.inventory_destination ?? '—'}<div className="text-[10px]">{it.inventory_destination ?? ''}</div></TableCell></TableRow>
+                        <TableRow key={it.id}><TableCell className="text-sm">{it.product_name_snapshot ?? it.products?.name ?? it.product_id?.slice(0,8) ?? "Deleted product"}<div className="text-xs text-muted-foreground">{it.products?.sku ?? ''}</div></TableCell><TableCell className="font-mono text-xs">{it.batch_id?.slice(0,8)}<div className="text-[10px]">{it.batch_number ?? ''}</div></TableCell><TableCell className="text-xs">{it.expiry_date ?? it.batches?.expiry_date ?? '—'}</TableCell><TableCell className="text-right">{it.quantity}</TableCell><TableCell className="text-right">UGX {Number(it.amount ? Number(it.amount)/Number(it.quantity) : it.unit_cost ?? 0).toLocaleString()}</TableCell><TableCell className="text-xs">{it.reason_category ?? it.reason ?? '—'}</TableCell><TableCell className="text-xs">{it.condition ?? it.inventory_destination ?? '—'}<div className="text-[10px]">{it.inventory_destination ?? ''}</div></TableCell></TableRow>
                       ))}
                     </TableBody></Table>
                   )}
@@ -589,7 +589,7 @@ export default function ReturnsPage(){
                     <div className="space-y-2">
                       {(detailData.stock_movements??[]).length===0 ? <p className="text-sm text-muted-foreground">No movements yet — post return to create STOCK_MOVEMENT (never stock = stock - qty without ledger)</p> :
                         <Table><TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Product</TableHead><TableHead>Batch</TableHead><TableHead>Type</TableHead><TableHead className="text-right">Qty</TableHead><TableHead>Ref</TableHead></TableRow></TableHeader><TableBody>
-                          {(detailData.stock_movements??[]).map((m:any)=><TableRow key={m.id}><TableCell className="text-xs">{new Date(m.created_at).toLocaleString()}</TableCell><TableCell className="text-xs">{m.product_id?.slice(0,8)}</TableCell><TableCell className="font-mono text-xs">{m.batch_id?.slice(0,8)}</TableCell><TableCell><Badge variant="outline">{m.movement_type}</Badge></TableCell><TableCell className="text-right">{Number(m.quantity)>0? `+${m.quantity}`: m.quantity}</TableCell><TableCell className="font-mono text-xs">{m.reference_id?.slice(0,8)}</TableCell></TableRow>)}
+                          {(detailData.stock_movements??[]).map((m:any)=><TableRow key={m.id}><TableCell className="text-xs">{new Date(m.created_at).toLocaleString()}</TableCell><TableCell className="text-xs">{m.product_name_snapshot ?? m.products?.name ?? m.product_id?.slice(0,8) ?? "Deleted product"}</TableCell><TableCell className="font-mono text-xs">{m.batch_id?.slice(0,8)}</TableCell><TableCell><Badge variant="outline">{m.movement_type}</Badge></TableCell><TableCell className="text-right">{Number(m.quantity)>0? `+${m.quantity}`: m.quantity}</TableCell><TableCell className="font-mono text-xs">{m.reference_id?.slice(0,8)}</TableCell></TableRow>)}
                         </TableBody></Table>
                       }
                       <p className="text-xs text-muted-foreground">FEFO preserved: original batch/expiry intact — SALEABLE increments batch, otherwise quarantine.</p>

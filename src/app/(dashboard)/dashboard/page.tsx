@@ -491,17 +491,26 @@ export default function DashboardPage() {
                 <CardTitle className="text-sm font-medium flex items-center gap-2"><AlertTriangle className="h-4 w-4 text-amber-500" /> Needs Attention</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2.5">
-                <a href="/inventory" className="flex items-center justify-between rounded-lg border p-3 transition-colors hover:bg-accent">
-                  <span className="flex items-center gap-2 text-sm"><AlertTriangle className="h-4 w-4 text-amber-500" /> Low stock items</span>
-                  <Badge variant="warning" className="text-xs">{merged?.lowStock ?? 0}</Badge>
+                <a href="/inventory" className="block rounded-lg border p-3 transition-colors hover:bg-accent">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-2 text-sm"><AlertTriangle className="h-4 w-4 text-amber-500" /> Low stock items</span>
+                    <Badge variant="warning" className="text-xs">{merged?.lowStock ?? 0}</Badge>
+                  </div>
+                  {!!merged?.lowStockItems?.length && <p className="mt-1 text-xs text-muted-foreground truncate" title={merged.lowStockItems.map((i:any)=>i.name).join(', ')}>{merged.lowStockItems.map((i:any)=>i.name).join(', ')}{(merged.lowStock ?? 0) > merged.lowStockItems.length ? '…' : ''}</p>}
                 </a>
-                <a href="/inventory" className="flex items-center justify-between rounded-lg border p-3 transition-colors hover:bg-accent">
-                  <span className="flex items-center gap-2 text-sm"><Clock className="h-4 w-4 text-orange-500" /> Expiring within 30 days</span>
-                  <Badge variant="outline" className="text-xs">{merged?.expiringSoon ?? 0}</Badge>
+                <a href="/inventory" className="block rounded-lg border p-3 transition-colors hover:bg-accent">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-2 text-sm"><Clock className="h-4 w-4 text-orange-500" /> Expiring within 30 days</span>
+                    <Badge variant="outline" className="text-xs">{merged?.expiringSoon ?? 0}</Badge>
+                  </div>
+                  {!!merged?.expiringItems?.length && <p className="mt-1 text-xs text-muted-foreground truncate" title={merged.expiringItems.map((i:any)=>i.name).join(', ')}>{merged.expiringItems.map((i:any)=>i.name).join(', ')}{(merged.expiringSoon ?? 0) > merged.expiringItems.length ? '…' : ''}</p>}
                 </a>
-                <a href="/inventory" className="flex items-center justify-between rounded-lg border p-3 transition-colors hover:bg-accent">
-                  <span className="flex items-center gap-2 text-sm"><XCircle className="h-4 w-4 text-red-500" /> Expired batches</span>
-                  <Badge variant="destructive" className="text-xs">{merged?.expired ?? 0}</Badge>
+                <a href="/inventory" className="block rounded-lg border p-3 transition-colors hover:bg-accent">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-2 text-sm"><XCircle className="h-4 w-4 text-red-500" /> Expired batches</span>
+                    <Badge variant="destructive" className="text-xs">{merged?.expired ?? 0}</Badge>
+                  </div>
+                  {!!merged?.expiredItems?.length && <p className="mt-1 text-xs text-muted-foreground truncate" title={merged.expiredItems.map((i:any)=>i.name).join(', ')}>{merged.expiredItems.map((i:any)=>i.name).join(', ')}{(merged.expired ?? 0) > merged.expiredItems.length ? '…' : ''}</p>}
                 </a>
                 <a href="/purchases" className="flex items-center justify-between rounded-lg border p-3 transition-colors hover:bg-accent">
                   <span className="flex items-center gap-2 text-sm"><Truck className="h-4 w-4 text-sky-500" /> Pending purchase orders</span>

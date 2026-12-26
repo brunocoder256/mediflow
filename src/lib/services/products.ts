@@ -173,6 +173,40 @@ export async function updateProduct(id: string, input: ProductUpdateInput) {
             await sb.from('price_history').insert({ organization_id: orgId, product_id: id, field_name: f === 'default_selling_price' ? 'selling_price' : 'purchase_price', old_value: (existing as any)?.[f] != null ? String((existing as any)[f]) : null, new_value: clean[f] != null ? String(clean[f]) : null, changed_by: profileId, reason: 'Product updated' });
         }
     }
+    // POS and checkout sell from product_batches.selling_price, so a master price
+    // edit must reprice active batches too. Otherwise POS keeps showing the old
+    // batch price even though the product master was updated.
+    // Reprice whenever a selling price is provided so stale batch prices (e.g. from
+    // a previous failed reprice) are healed on the next save.
+    if (clean.default_selling_price !== undefined && clean.default_selling_price != null) {
+        const nextPrice = Number(clean.default_selling_price);
+        try {
+            const { data: activeBatches, error: batchFetchError } = await sb.from('product_batches')
+                .select('id, branch_id, selling_price, quantity_available, updated_at')
+                .eq('product_id', id)
+                .eq('is_active', true);
+            if (batchFetchError) throw new Error(batchFetchError.message);
+            const batchesToReprice = ((activeBatches ?? []) as any[]).filter(b => Number(b.selling_price ?? 0) !== nextPrice);
+            if (batchesToReprice.length) {
+                const { error: batchUpdateError } = await sb.from('product_batches')
+                    .update({ selling_price: nextPrice, updated_at: new Date().toISOString() })
+                    .in('id', batchesToReprice.map(b => b.id));
+                if (batchUpdateError) throw new Error(batchUpdateError.message);
+                for (const b of batchesToReprice) {
+                    const oldSellingPrice = Number(b.selling_price ?? 0);
+                    const { error: phError } = await sb.from('price_history').insert({
+                        organization_id: orgId, product_id: id, batch_id: b.id, field_name: 'selling_price',
+                        old_value: String(oldSellingPrice), new_value: String(nextPrice), changed_by: profileId,
+                        reason: 'Product selling price updated — active batch repriced for POS',
+                    });
+                    if (phError) console.error('[products] batch price_history insert failed:', phError.message);
+                    await createAuditLog('BATCH_SELLING_PRICE_UPDATED', 'product_batches', b.id, b, { ...b, selling_price: nextPrice });
+                }
+            }
+        } catch (repriceError: any) {
+            console.error('[products] active batch reprice failed after master update:', repriceError?.message);
+        }
+    }
     // Stock Quantity edit (edit-product form) — read off the raw input because
     // productUpdateSchema only covers product-master columns (zod strips unknown keys).
     // Applies the delta between the requested total and the current sum of ACTIVE batch
@@ -253,6 +287,39 @@ export async function updateProduct(id: string, input: ProductUpdateInput) {
         }
     }
     return data;
+}
+
+export async function deleteProduct(id: string) {
+    const sb = await import('./supabase').then(m => m.getSB());
+    const { data, error } = await sb.rpc('delete_product_safely', { p_product_id: id });
+    if (!error) return data;
+    if (!/function|does not exist|permission denied/i.test(error.message)) {
+        throw new Error(`Failed to delete product: ${error.message}`);
+    }
+    const existing = await getOne('products', id);
+    if (!existing) throw new Error('Product not found or not in your organization');
+    const { data: batches } = await sb.from('product_batches')
+        .select('id, batch_number, branch_id, quantity_available, purchase_price, expiry_date')
+        .eq('product_id', id);
+    const totalUnits = (batches ?? []).reduce((sum: number, b: any) => sum + Math.max(Number(b.quantity_available ?? 0), 0), 0);
+    const { error: delError } = await sb.from('products').delete().eq('id', id);
+    if (delError) {
+        throw new Error(`Failed to delete product: ${delError.message}. Apply supabase/migrations/20261226000000_product_hard_delete.sql to delete products with transaction history.`);
+    }
+    await createAuditLog('PRODUCT_DELETED', 'products', id, { product: existing, batches: batches ?? [] } as any, {
+        deleted: true,
+        permanent: true,
+        total_batches_deleted: batches?.length ?? 0,
+        total_units_deducted: totalUnits,
+        migration_pending: true,
+    });
+    return {
+        deleted: true,
+        product_id: id,
+        name: (existing as any).name,
+        batches_deleted: batches?.length ?? 0,
+        units_deducted: totalUnits,
+    };
 }
 
 export async function deactivateProduct(id: string) {
@@ -394,9 +461,18 @@ export async function unlinkSupplier(id: string) {
     return true;
 }
 
+function chunks<T>(items: T[], size: number): T[][] {
+    const out: T[][] = [];
+    for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+    return out;
+}
+
 // Bulk import preview + commit
+// Uses set-based inserts so large CSVs stay within Cloudflare Worker subrequest/CPU
+// limits instead of issuing ~20 Supabase requests per product one at a time.
 export async function bulkImportProducts(rows: any[]) {
     const results: { success: number; failed: number; errors: any[]; created?: any[] } = { success: 0, failed: 0, errors: [] };
+    if (!Array.isArray(rows) || rows.length === 0) return results;
     const toNum = (v: any) => {
         if (v === '' || v === null || v === undefined) return undefined;
         const s = String(v).replace(/,/g, '').trim();
@@ -411,15 +487,41 @@ export async function bulkImportProducts(rows: any[]) {
     const pickEnum = (value: any, allowed: string[]) => {
         const v = String(value ?? '').trim();
         if (!v) return undefined;
-        const found = allowed.find((a) => a.toLowerCase() === v.toLowerCase());
-        return undefinedOrValue(found);
+        return allowed.find((a) => a.toLowerCase() === v.toLowerCase());
     };
-    function undefinedOrValue(v: string | undefined) { return v; }
     const productTypes = ["Human Medicine","Medical Device","Diagnostic / Test Product","Personal Care","Hygiene & Sanitation","First Aid","Nutrition & Wellness","Baby & Maternal Care","Other Pharmacy Product"];
     const dosageForms = ["Tablet","Capsule","Syrup","Oral Liquid","Suspension","Cream","Ointment","Gel","Lotion","Drops","Inhaled Product","Injectable","Suppository","Powder","Sachet","Medical Device","Other"];
     const strengthUnits = ["mg","g","mcg","ml","IU","%","mg/ml","units"];
     const taxCategories = ["standard","zero","exempt"];
 
+    const sb = await import('./supabase').then(m => m.getSB());
+    const profileId = await getProfileId();
+    const orgId = await getOrgId();
+    if (!orgId) throw new Error('No organization for current user');
+
+    const [catRes, unitRes, branchRes] = await Promise.all([
+        sb.from('categories').select('id, name').eq('organization_id', orgId),
+        sb.from('units').select('id, name').eq('organization_id', orgId),
+        sb.from('branches').select('id').eq('organization_id', orgId).eq('is_active', true).order('created_at', { ascending: true }).limit(1),
+    ]);
+    const catMap = new Map<string, string>(((catRes.data ?? []) as any[]).map(c => [String(c.name ?? '').trim().toLowerCase(), c.id]).filter(([k]) => k));
+    const unitMap = new Map<string, string>(((unitRes.data ?? []) as any[]).map(u => [String(u.name ?? '').trim().toLowerCase(), u.id]).filter(([k]) => k));
+    const branchId = (branchRes.data as any[])?.[0]?.id ?? null;
+
+    const resolveName = async (table: 'categories' | 'units', map: Map<string, string>, value: any) => {
+        if (!value || UUID_RE.test(String(value))) return value ?? null;
+        const name = String(value).trim();
+        if (!name) return null;
+        const key = name.toLowerCase();
+        if (map.has(key)) return map.get(key);
+        const { data: created, error } = await sb.from(table).insert({ organization_id: orgId, name }).select('id').single();
+        if (!error && created?.id) { map.set(key, created.id); return created.id; }
+        const { data: existing } = await sb.from(table).select('id').eq('organization_id', orgId).eq('name', name).maybeSingle();
+        if (existing?.id) { map.set(key, existing.id); return existing.id; }
+        return null;
+    };
+
+    const prepared: { row: number; payload: any; opening: any }[] = [];
     for (let i = 0; i < rows.length; i++) {
         const r = rows[i] ?? {};
         try {
@@ -431,7 +533,6 @@ export async function bulkImportProducts(rows: any[]) {
                 sku: String(r.sku ?? '').trim(),
                 barcode: String(r.barcode ?? '').trim(),
                 category_id: String(r.category_id ?? '').trim(),
-                // accept unit_id (uuid/name) or selling_unit/unit aliases from CSV
                 unit_id: String(r.unit_id ?? r.selling_unit ?? r.unit ?? r.unit_of_measure ?? '').trim(),
                 description: String(r.description ?? '').trim(),
                 generic_name: String(r.generic_name ?? '').trim(),
@@ -452,31 +553,131 @@ export async function bulkImportProducts(rows: any[]) {
             const strengthUnit = pickEnum(r.strength_unit, strengthUnits);
             if (dosage) payload.dosage_form = dosage;
             if (strengthUnit) payload.strength_unit = strengthUnit;
-            if (payload.max_stock === undefined) delete payload.max_stock;
-            if (payload.pack_size === undefined) delete payload.pack_size;
-            if (payload.default_selling_price === undefined) delete payload.default_selling_price;
-            if (payload.default_purchase_cost === undefined) delete payload.default_purchase_cost;
-            if (!payload.unit_id) delete payload.unit_id;
-            if (!payload.category_id) delete payload.category_id;
-            if (!payload.sku) delete payload.sku;
-            if (!payload.barcode) delete payload.barcode;
+            for (const key of ['max_stock','pack_size','default_selling_price','default_purchase_cost','unit_id','category_id','sku','barcode']) {
+                if (payload[key] === undefined || payload[key] === '') delete payload[key];
+            }
 
             const qty = toInt(r.quantity ?? r.qty ?? r.opening_stock ?? r.stock_quantity);
             if (qty !== undefined && qty < 0) throw new Error('Quantity must be 0 or more');
-            if (qty !== undefined && qty > 0) {
-                payload.initial_stock = {
-                    quantity: qty,
-                    purchase_price: toNum(r.default_purchase_cost ?? r.purchase_cost) ?? 0,
-                    selling_price: toNum(r.default_selling_price ?? r.selling_price) ?? 0,
-                };
-            }
+            const opening = qty !== undefined && qty > 0 ? {
+                quantity: qty,
+                purchase_price: toNum(r.default_purchase_cost ?? r.purchase_cost) ?? 0,
+                selling_price: toNum(r.default_selling_price ?? r.selling_price) ?? 0,
+            } : null;
 
-            const created = await createProduct(payload);
-            results.success++;
-            (results.created ??= []).push({ id: (created as any)?.id, name: (created as any)?.name });
+            const parsed = productSchema.parse(payload) as any;
+            const clean: any = { ...parsed, organization_id: orgId };
+            if (!clean.category_id) clean.category_id = null;
+            if (!clean.unit_id) clean.unit_id = null;
+            clean.category_id = await resolveName('categories', catMap, clean.category_id);
+            clean.unit_id = await resolveName('units', unitMap, clean.unit_id);
+
+            prepared.push({ row: i + 1, payload: clean, opening });
         } catch (e: any) {
             results.failed++;
-            results.errors.push({ row: i + 1, name: r?.name ?? '', error: e?.message || 'Import failed' });
+            results.errors.push({ row: i + 1, name: String(r?.name ?? ''), error: e?.issues ? JSON.stringify(e.issues) : (e?.message || 'Import failed') });
+        }
+    }
+
+    const createdRows: { row: number; data: any; opening: any }[] = [];
+    for (const chunk of chunks(prepared, 50)) {
+        const insertPayloads = chunk.map(c => c.payload);
+        const { data, error } = await sb.from('products').insert(insertPayloads).select('*');
+        if (!error && Array.isArray(data) && data.length === chunk.length) {
+            chunk.forEach((c, idx) => createdRows.push({ row: c.row, data: data[idx], opening: c.opening }));
+        } else {
+            for (const c of chunk) {
+                try {
+                    const single = await createProduct({ ...c.payload, initial_stock: c.opening ? { ...c.opening } : undefined });
+                    createdRows.push({ row: c.row, data: single, opening: c.opening });
+                } catch (e: any) {
+                    results.failed++;
+                    results.errors.push({ row: c.row, name: String(c.payload.name ?? ''), error: e?.message || 'Import failed' });
+                }
+            }
+        }
+    }
+
+    for (const c of createdRows) {
+        results.success++;
+        (results.created ??= []).push({ id: c.data?.id, name: c.data?.name });
+    }
+
+    const today = new Date();
+    const openYmd = today.toISOString().slice(0, 10).replace(/-/g, '');
+    const expiryDate = new Date(today.getFullYear() + 2, today.getMonth(), today.getDate()).toISOString().slice(0, 10);
+
+    const priceHistoryRows: any[] = [];
+    const auditRows: any[] = [];
+    for (const c of createdRows) {
+        const p = c.data;
+        for (const [key, fieldName] of [['default_selling_price','selling_price'], ['default_purchase_cost','purchase_price']] as const) {
+            if (p?.[key] != null) priceHistoryRows.push({
+                organization_id: orgId, product_id: p.id, field_name: fieldName,
+                old_value: null, new_value: String(p[key]), changed_by: profileId, reason: 'Product created',
+            });
+        }
+        auditRows.push({
+            organization_id: orgId, user_id: profileId, action: 'PRODUCT_CREATED', entity_type: 'products',
+            entity_id: p.id, old_values: null, new_values: p, created_by: profileId,
+        });
+    }
+    for (const chunk of chunks(priceHistoryRows, 100)) {
+        const { error } = await sb.from('price_history').insert(chunk);
+        if (error) console.error('[bulkImport] price_history insert failed:', error.message);
+    }
+    for (const chunk of chunks(auditRows, 100)) {
+        const { error } = await sb.from('audit_logs').insert(chunk);
+        if (error) console.error('[bulkImport] audit_logs insert failed:', error.message);
+    }
+
+    const openingEntries = createdRows.filter(c => c.opening && branchId);
+    if (openingEntries.length) {
+        const batchPayloads = openingEntries.map(c => ({
+            organization_id: orgId, branch_id: branchId, product_id: c.data.id,
+            batch_number: `OPEN-${openYmd}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+            expiry_date: expiryDate,
+            purchase_price: Number(c.opening.purchase_price ?? 0),
+            selling_price: Number(c.opening.selling_price ?? 0),
+            quantity_received: c.opening.quantity, quantity_available: c.opening.quantity,
+            received_at: today.toISOString().slice(0, 10), is_active: true,
+        }));
+        const insertedBatches: any[] = [];
+        for (const chunk of chunks(batchPayloads, 50)) {
+            const { data, error } = await sb.from('product_batches').insert(chunk).select('*');
+            if (error) { console.error('[bulkImport] opening batch insert failed:', error.message); continue; }
+            insertedBatches.push(...(data ?? []));
+        }
+        const byBatchNumber = new Map<string, any>(insertedBatches.map(b => [b.batch_number, b]));
+        const movementRows: any[] = [];
+        const batchAuditRows: any[] = [];
+        for (const payload of batchPayloads) {
+            const batch = byBatchNumber.get(payload.batch_number);
+            if (!batch) continue;
+            movementRows.push({
+                organization_id: orgId, branch_id: payload.branch_id, product_id: payload.product_id, batch_id: batch.id,
+                movement_type: 'OPENING_BALANCE', quantity: payload.quantity_available,
+                reference_type: 'PRODUCT', reference_id: payload.product_id,
+                unit_cost: payload.purchase_price, notes: 'Opening balance — product created', created_by: profileId,
+            });
+            batchAuditRows.push({
+                organization_id: orgId, user_id: profileId, action: 'BATCH_CREATED', entity_type: 'product_batches',
+                entity_id: batch.id, old_values: null, new_values: batch, created_by: profileId,
+            });
+            batchAuditRows.push({
+                organization_id: orgId, user_id: profileId, action: 'STOCK_OPENING', entity_type: 'products',
+                entity_id: payload.product_id, old_values: null,
+                new_values: { quantity: payload.quantity_available, batch_number: payload.batch_number, expiry_date: payload.expiry_date, branch_id: payload.branch_id },
+                created_by: profileId,
+            });
+        }
+        for (const chunk of chunks(movementRows, 100)) {
+            const { error } = await sb.from('stock_movements').insert(chunk);
+            if (error) console.error('[bulkImport] stock_movements insert failed:', error.message);
+        }
+        for (const chunk of chunks(batchAuditRows, 100)) {
+            const { error } = await sb.from('audit_logs').insert(chunk);
+            if (error) console.error('[bulkImport] opening stock audit insert failed:', error.message);
         }
     }
     return results;

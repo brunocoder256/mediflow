@@ -172,7 +172,7 @@ export async function createReturn(input:{
     if(!Number.isInteger(it.quantity) || it.quantity<=0) throw new ReturnsError('Quantity must be a whole number greater than 0');
     const already = returnedMap[it.sale_item_id] ?? 0;
     const max = Number(si.quantity) - already;
-    if(it.quantity > max) throw new ReturnsError(`Exceeds returnable: sold ${si.quantity}, already returned ${already}, max ${max} for ${si.product_id.slice(0,8)}`);
+    if(it.quantity > max) throw new ReturnsError(`Exceeds returnable: sold ${si.quantity}, already returned ${already}, max ${max} for ${si.product_name_snapshot ?? si.products?.name ?? si.product_id?.slice(0,8) ?? 'Deleted product'}`);
     // price per spec 27/28: use original sale_item unit_price - discount + tax
     const lineUnit = Number(si.unit_price) - Number(si.discount ?? 0)/Number(si.quantity) + Number(si.tax ?? 0)/Number(si.quantity);
     // but simpler: subtotal / quantity

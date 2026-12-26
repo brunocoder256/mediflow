@@ -87,7 +87,7 @@ export default function StockCountsPage(){
             <div className="max-h-[320px] overflow-auto border rounded-md">
               <Table><TableHeader><TableRow><TableHead>Product</TableHead><TableHead className="text-right">System</TableHead><TableHead className="text-right">Counted</TableHead><TableHead className="text-right">Variance</TableHead></TableRow></TableHeader><TableBody>
                 {(view.stock_count_items ?? []).map((it:any)=>(
-                  <TableRow key={it.id}><TableCell className="font-mono text-xs">{it.product_id.slice(0,8)}</TableCell><TableCell className="text-right">{it.system_quantity ?? 0}</TableCell><TableCell className="text-right">{it.counted_quantity ?? 0}</TableCell><TableCell className={`text-right font-medium ${Number(it.variance)<0?"text-red-600":"text-emerald-600"}`}>{it.variance ?? 0}</TableCell></TableRow>
+                  <TableRow key={it.id}><TableCell className="font-mono text-xs">{it.product_name_snapshot ?? it.products?.name ?? it.product_id?.slice(0,8) ?? "Deleted product"}</TableCell><TableCell className="text-right">{it.system_quantity ?? 0}</TableCell><TableCell className="text-right">{it.counted_quantity ?? 0}</TableCell><TableCell className={`text-right font-medium ${Number(it.variance)<0?"text-red-600":"text-emerald-600"}`}>{it.variance ?? 0}</TableCell></TableRow>
                 ))}
                 {(view.stock_count_items ?? []).length===0 && <TableRow><TableCell colSpan={4} className="text-center py-4 text-muted-foreground">No line items recorded yet</TableCell></TableRow>}
               </TableBody></Table>

@@ -13,7 +13,7 @@ import { useOnlineStatus } from "@/hooks/use-online-status";
 import { useSessionContext } from "@/hooks/session-context";
 import { db } from "@/lib/offline/db";
 import { processSyncQueue, setupAutoSync, queuePosSale, listCurrentSyncQueue } from "@/lib/offline/sync";
-import { cachedFetch } from "@/lib/offline/cached-fetch";
+import { cachedFetch, invalidateCache } from "@/lib/offline/cached-fetch";
 import { applyOfflineSaleStockAdjustment, fefoDecrement, type OfflineSaleLine } from "@/lib/offline/offline-stock";
 import { readUserContext, writeUserContext, getCachedCashierName } from "@/lib/offline/user-context";
 import { rankProducts, matchesProduct, type PosSearchable } from "@/lib/pos-search";
@@ -565,7 +565,7 @@ export default function PosPage(){
       // map to cart
       setCart(items.map((it:any)=>{
         const prod=products.find(p=>p.id===it.product_id);
-        return { product_id:it.product_id, name: prod?.name ?? it.products?.name ?? it.product_id.slice(0,8), quantity: it.quantity, unit_price: it.unit_price, discount: it.discount ?? 0, generic: prod?.generic_name };
+        return { product_id:it.product_id, name: prod?.name ?? it.product_name_snapshot ?? it.products?.name ?? it.product_id?.slice(0,8) ?? "Deleted product", quantity: it.quantity, unit_price: it.unit_price, discount: it.discount ?? 0, generic: prod?.generic_name };
       }));
       // delete held? keep until completed then cancel via API delete? For now remove from held list and call cancel
       await fetch("/api/sales",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:'void', sale_id: sale.id, reason:'Resume held - will re-create'})}).catch(()=>{});
@@ -845,7 +845,7 @@ export default function PosPage(){
           salesperson={awaiting ? cashierName : undefined}
           awaiting_payment={awaiting || undefined}
           customer={receiptData.customer}
-          items={receiptData.items.map((it:any)=>({ name: it.name ?? products.find(p=>p.id===it.product_id)?.name ?? it.product_id.slice(0,8), quantity: it.quantity ?? it.qty, unit_price: it.unit_price, discount: it.discount ?? 0, tax: it.tax ?? 0, subtotal: it.subtotal ?? Math.round(((it.quantity??it.qty))*it.unit_price - (it.discount??0)) }))}
+          items={receiptData.items.map((it:any)=>({ name: it.name ?? products.find(p=>p.id===it.product_id)?.name ?? it.product_name_snapshot ?? it.product_id?.slice(0,8) ?? "Deleted product", quantity: it.quantity ?? it.qty, unit_price: it.unit_price, discount: it.discount ?? 0, tax: it.tax ?? 0, subtotal: it.subtotal ?? Math.round(((it.quantity??it.qty))*it.unit_price - (it.discount??0)) }))}
           subtotal={receiptData.subtotal}
           discount={receiptData.discount ?? 0}
           tax={0}
@@ -859,7 +859,7 @@ export default function PosPage(){
           {receiptData.items.map((it:any,i:number)=>{
             const p=products.find(pp=>pp.id===it.product_id);
             const b=it.batch_id ? p?.batches?.find(bb=>bb.id===it.batch_id) : null;
-            return <p key={i}>{it.name ?? it.product_id.slice(0,8)} — Batch: {b?.batch_number ?? it.batch_id ?? 'FEFO auto'} {b?.expiry_date ? `· Exp: ${new Date(b.expiry_date).toLocaleDateString()}` : ''} — Qty {it.quantity??it.qty}</p>;
+            return <p key={i}>{it.name ?? it.product_name_snapshot ?? it.product_id?.slice(0,8) ?? "Deleted product"} — Batch: {b?.batch_number ?? it.batch_id ?? 'FEFO auto'} {b?.expiry_date ? `· Exp: ${new Date(b.expiry_date).toLocaleDateString()}` : ''} — Qty {it.quantity??it.qty}</p>;
           })}
         </div>
         <div className="flex gap-2">

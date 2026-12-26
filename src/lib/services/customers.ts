@@ -473,7 +473,7 @@ export async function getCustomerStatement(customerId:string, from?:string, to?:
 
 export async function getCustomerSales(customerId:string, page=1, perPage=20){
   const sb:any=await getSB();
-  const { data, error, count } = await sb.from('sales').select('id, sale_number, total, subtotal, discount, tax, status, sold_at, branch_id, sale_items(product_id, quantity, products(name))', {count:'exact'}).eq('customer_id', customerId).order('sold_at',{ascending:false}).range((page-1)*perPage, page*perPage-1);
+  const { data, error, count } = await sb.from('sales').select('id, sale_number, total, subtotal, discount, tax, status, sold_at, branch_id, sale_items(product_id, quantity, product_name_snapshot, products(name))', {count:'exact'}).eq('customer_id', customerId).order('sold_at',{ascending:false}).range((page-1)*perPage, page*perPage-1);
   if(error) throw new Error(error.message);
   return { data, count };
 }

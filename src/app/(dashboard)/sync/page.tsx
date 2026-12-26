@@ -137,7 +137,7 @@ export default function SyncPage(){
                 <div>
                   <p className="font-semibold mb-1">Items:</p>
                   <div className="space-y-1">
-                    {(detail.payload as any).items.map((it:any,i:number)=><div key={i} className="flex justify-between border rounded p-2 text-xs"><span>{it.product_id.slice(0,8)}…</span><span>Qty {it.quantity} · {it.discount ? `disc ${it.discount}${it.discount_type==='percent'?'%':''}`:''}</span></div>)}
+                    {(detail.payload as any).items.map((it:any,i:number)=><div key={i} className="flex justify-between border rounded p-2 text-xs"><span>{it.product_id?.slice(0,8) ?? "?"}…</span><span>Qty {it.quantity} · {it.discount ? `disc ${it.discount}${it.discount_type==='percent'?'%':''}`:''}</span></div>)}
                   </div>
                 </div>
               )}

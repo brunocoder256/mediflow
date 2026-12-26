@@ -423,6 +423,16 @@ export function queueProductToggle(id: string, active: boolean): Promise<string>
   return queueProductUpdate(id, { action: active ? "deactivate" : "reactivate" });
 }
 
+export function queueProductDelete(id: string): Promise<string> {
+  return queueProductUpdate(id, { action: "delete" });
+}
+
+export async function removeCachedProduct(id: string): Promise<void> {
+  const rows = await db.cachedProducts.toArray();
+  const ids = rows.filter((r: any) => r.id === id || r.payload?.id === id).map((r: any) => r.id);
+  if (ids.length) await db.cachedProducts.bulkDelete(ids);
+}
+
 async function queueGenericCreate(
   tableName: string,
   cachedTable: "cachedCashRegisters" | "cachedCashSessions" | "cachedCashMovements" | "cachedProducts",

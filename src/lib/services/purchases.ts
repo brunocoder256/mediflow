@@ -287,7 +287,7 @@ export async function receivePurchase(input: {
     const hasServerHits = filtered.length > 0;
     if (!hasServerHits) {
       // Fetch without ilike for this page and apply client filter (supplier/batch/SKU)
-      let q3 = sb.from('purchase_orders').select('*, suppliers(name), branches(name), purchase_items(quantity_ordered, quantity_received, unit_cost, subtotal, products(sku, barcode))', { count: 'exact' });
+      let q3 = sb.from('purchase_orders').select('*, suppliers(name), branches(name), purchase_items(quantity_ordered, quantity_received, unit_cost, subtotal, product_name_snapshot, product_sku_snapshot, products(sku, barcode))', { count: 'exact' });
       if (branch_id) q3 = q3.eq('branch_id', branch_id);
       if (status) q3 = q3.eq('status', status);
       if (supplier_id) q3 = q3.eq('supplier_id', supplier_id);

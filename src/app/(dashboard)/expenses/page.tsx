@@ -19,7 +19,7 @@ import { useOnlineStatus } from "@/hooks/use-online-status";
 import { useSessionContext } from "@/hooks/session-context";
 import { queueExpenseCreate, queueExpenseAction, queueExpenseUpdate, queueExpenseDelete, getExpensePendingCount } from "@/lib/offline/sync";
 import { usePendingExpenses, useMediflowSynced } from "@/lib/offline/pending-overlay";
-import { cachedFetch } from "@/lib/offline/cached-fetch";
+import { cachedFetch, invalidateCache } from "@/lib/offline/cached-fetch";
 import { isHttpUrl, isUuid, toCsv } from "@/lib/expenses-format";
 
 type Expense = { id:string; expense_number?:string; expense_date:string; category:string; category_id?:string; supplier_id?:string; description:string; amount:number; tax_amount?:number; total_amount?:number; payment_method:string; payment_account_id?:string; payment_status:string; approval_status:string; posting_status:string; branch_id:string; reference_number?:string; notes?:string; created_by?:string; suppliers?:{name:string}; branches?:{name:string}; expense_categories?:{name:string; code:string} };
@@ -159,7 +159,7 @@ export default function ExpensesPage(){
     params.set("page", String(page));
     params.set("perPage", String(perPage));
     const [ex, catRes, supRes, setRes, kpiRes]=await Promise.all([
-      cachedFetch(`/api/expenses?${params.toString()}`).then((j:any)=>j).catch(()=>({data:[], count:0})),
+      cachedFetch(`/api/expenses?${params.toString()}`, undefined, { forceNetwork: isOnline, staleWhileRevalidateMs: 0 }).then((j:any)=>j).catch(()=>({data:[], count:0})),
       cachedFetch(`/api/expenses?categories=1`).then((j:any)=>j).catch(async()=> {
         try {
           const r = await fetch('/api/expenses?categories=1');
@@ -176,7 +176,7 @@ export default function ExpensesPage(){
       }),
       cachedFetch(`/api/suppliers`).then((j:any)=>j).catch(()=>[]),
       cachedFetch(`/api/settings`).then((j:any)=>j).catch(()=>({branches:[]})),
-      cachedFetch(`/api/expenses?kpi=1${branchFilter!=="all"?`&branch_id=${branchFilter}`:""}`).then((j:any)=>j).catch(()=>null),
+      cachedFetch(`/api/expenses?kpi=1${branchFilter!=="all"?`&branch_id=${branchFilter}`:""}`, undefined, { forceNetwork: isOnline, staleWhileRevalidateMs: 0 }).then((j:any)=>j).catch(()=>null),
     ]);
     const list = ex.data ?? [];
     setData(list);
@@ -218,10 +218,22 @@ export default function ExpensesPage(){
     } finally {
       setLoading(false);
     }
-  },[branchFilter, catFilter, supplierFilter, payMethodFilter, approvalFilter, paymentStatusFilter, debouncedQ, dateFrom, dateTo, amountMin, amountMax, page]);
+  },[branchFilter, catFilter, supplierFilter, payMethodFilter, approvalFilter, paymentStatusFilter, debouncedQ, dateFrom, dateTo, amountMin, amountMax, page, isOnline]);
   React.useEffect(()=>{ fetchAll(); },[fetchAll]);
 
-  useMediflowSynced(()=>{ fetchAll(); });
+  const invalidateExpensesCache = React.useCallback(async () => {
+    await Promise.all([
+      invalidateCache("/api/expenses"),
+      invalidateCache("/api/dashboard"),
+      invalidateCache("/api/reports"),
+    ]);
+  }, []);
+  const reloadExpenses = React.useCallback(async () => {
+    if (isOnline) await invalidateExpensesCache();
+    await fetchAll();
+  }, [fetchAll, invalidateExpensesCache, isOnline]);
+
+  useMediflowSynced(()=>{ reloadExpenses(); });
 
   const mergedData = React.useMemo(()=> [...(pendingExpenses as any[]), ...data], [pendingExpenses, data]);
 
@@ -301,7 +313,7 @@ export default function ExpensesPage(){
       if(warning) alert(warning);
       setShowCreate(false);
       resetCreateForm();
-      fetchAll();
+      await reloadExpenses();
     }catch(e:any){
       alert(e?.message || "Network error while creating the expense.");
     }finally{
@@ -314,12 +326,21 @@ export default function ExpensesPage(){
     setDetailTab("overview");
     if((p as any).pendingSync){ setDetailData({ ...(p as any) }); return; }
     try{
-      const j=await cachedFetch<any>(`/api/expenses?id=${p.id}`);
-      setDetailData(j);
-    }catch{ setDetailData(p); }
+      const j=await cachedFetch<any>(`/api/expenses?id=${p.id}`, undefined, { forceNetwork: isOnline, staleWhileRevalidateMs: 0 });
+      const looksLikeDetail = j && typeof j === "object" && !Array.isArray(j) && (j.id === p.id || ("expense_date" in j && "amount" in j));
+      setDetailData(looksLikeDetail ? j : { ...p, ...(j && j.id === p.id ? j : {}) });
+    }catch{
+      try {
+        const cached = await cachedFetch<any>(`/api/expenses?id=${p.id}`);
+        const looksLikeDetail = cached && typeof cached === "object" && !Array.isArray(cached) && (cached.id === p.id || ("expense_date" in cached && "amount" in cached));
+        setDetailData(looksLikeDetail ? cached : p);
+      } catch {
+        setDetailData(p);
+      }
+    }
   };
   const refreshAfterAction=async()=>{
-    await fetchAll();
+    await reloadExpenses();
     if(showDetail) await openDetail(showDetail);
   };
   const openEdit=(e:Expense)=>{
@@ -424,7 +445,7 @@ export default function ExpensesPage(){
         if(!r.ok){ alert(j.error || "Failed to delete expense."); return; }
       }
       if(showDetail?.id===e.id) setShowDetail(null);
-      await fetchAll();
+      await reloadExpenses();
     }catch(err:any){
       alert(err?.message || "Network error while deleting the expense.");
     }finally{
@@ -440,7 +461,7 @@ export default function ExpensesPage(){
     try{
       const r=await fetch("/api/expenses",{method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({duplicate_id:id})});
       const j=await r.json().catch(()=>({}));
-      if(!r.ok) alert(j.error || "Failed to duplicate expense."); else { alert(`Duplicated as ${j.expense_number ?? j.id}`); fetchAll(); }
+      if(!r.ok) alert(j.error || "Failed to duplicate expense."); else { alert(`Duplicated as ${j.expense_number ?? j.id}`); await reloadExpenses(); }
     }catch(e:any){
       alert(e?.message || "Network error while duplicating the expense.");
     }finally{
@@ -457,7 +478,7 @@ export default function ExpensesPage(){
     try{
       const r=await fetch("/api/expenses",{method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({expense_id: showDetail.id, ...attachForm})});
       const j=await r.json().catch(()=>({}));
-      if(!r.ok) alert(j.error || "Failed to attach receipt."); else { setAttachForm(emptyAttachment()); openDetail(showDetail); }
+      if(!r.ok) alert(j.error || "Failed to attach receipt."); else { setAttachForm(emptyAttachment()); await reloadExpenses(); await openDetail(showDetail); }
     }catch(e:any){
       alert(e?.message || "Network error while attaching the receipt.");
     }finally{
@@ -703,24 +724,24 @@ export default function ExpensesPage(){
                 </TabsList>
                 <TabsContent value="overview" className="mt-4 space-y-3">
                     <div className="grid md:grid-cols-2 gap-4">
-                      <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Summary</CardTitle></CardHeader><CardContent className="text-sm space-y-1">
-                        <div className="flex justify-between"><span>#</span><strong>{detailData.expense_number}</strong></div>
-                        <div className="flex justify-between"><span>Date</span><span>{new Date(detailData.expense_date).toLocaleDateString()}</span></div>
-                        <div className="flex justify-between"><span>Branch</span><span>{detailData.branches?.name} ({detailData.branches?.code})</span></div>
-                        <div className="flex justify-between"><span>Category</span><Badge variant="secondary">{detailData.category}</Badge></div>
-                        <div className="flex justify-between"><span>Payee</span>{detailData.suppliers ? <a href={`/suppliers?id=${detailData.supplier_id}`} className="underline">{detailData.suppliers.name}</a> : <span>{detailData.supplier_id?.slice(0,6) ?? "—"}</span>}</div>
-                        <div className="flex justify-between"><span>Reference</span><span>{detailData.reference_number ?? "—"}</span></div>
-                        <div className="flex justify-between"><span>Description</span><span className="truncate max-w-[150px]">{detailData.description}</span></div>
-                        <div className="flex justify-between"><span>Notes</span><span className="truncate max-w-[150px]">{detailData.notes ?? "—"}</span></div>
+                      <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Summary</CardTitle></CardHeader><CardContent className="text-sm space-y-2">
+                        <div className="flex justify-between gap-3"><span className="text-muted-foreground">#</span><strong>{detailData.expense_number ?? showDetail?.expense_number ?? "—"}</strong></div>
+                        <div className="flex justify-between gap-3"><span className="text-muted-foreground">Date</span><span>{detailData.expense_date ? new Date(detailData.expense_date).toLocaleDateString() : "—"}</span></div>
+                        <div className="flex justify-between gap-3"><span className="text-muted-foreground">Branch</span><span>{detailData.branches?.name ?? showDetail?.branches?.name ?? "—"}{detailData.branches?.code ? ` (${detailData.branches.code})` : ""}</span></div>
+                        <div className="flex justify-between gap-3"><span className="text-muted-foreground">Category</span><Badge variant="secondary">{detailData.expense_categories?.name ?? detailData.category ?? showDetail?.category ?? "—"}</Badge></div>
+                        <div className="flex justify-between gap-3"><span className="text-muted-foreground">Payee</span>{(detailData.suppliers?.name ?? detailData.supplier_id) ? (detailData.supplier_id ? <a href={`/suppliers?id=${detailData.supplier_id}`} className="underline">{detailData.suppliers?.name ?? detailData.supplier_id.slice(0,8)}</a> : <span>{detailData.suppliers?.name}</span>) : <span>—</span>}</div>
+                        <div className="flex justify-between gap-3"><span className="text-muted-foreground">Reference</span><span>{detailData.reference_number || "—"}</span></div>
+                        <div className="space-y-1"><span className="text-muted-foreground">Description</span><p className="whitespace-pre-wrap break-words">{detailData.description || "—"}</p></div>
+                        <div className="space-y-1"><span className="text-muted-foreground">Notes</span><p className="whitespace-pre-wrap break-words">{detailData.notes || "—"}</p></div>
                       </CardContent></Card>
                       <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Financial</CardTitle></CardHeader><CardContent className="text-sm space-y-1">
-                        <div className="flex justify-between"><span>Amount</span><span>UGX {Number(detailData.amount).toLocaleString()}</span></div>
+                        <div className="flex justify-between"><span>Amount</span><span>UGX {Number(detailData.amount ?? 0).toLocaleString()}</span></div>
                         <div className="flex justify-between"><span>Tax</span><span>UGX {Number(detailData.tax_amount??0).toLocaleString()} {detailData.tax_inclusive?"(incl)":""}</span></div>
-                        <div className="flex justify-between font-bold border-t pt-1"><span>Total</span><span>UGX {Number(detailData.total_amount??detailData.amount).toLocaleString()} {detailData.currency}</span></div>
-                        <div className="flex justify-between"><span>Approval</span>{badgeApproval(detailData.approval_status)}</div>
-                        <div className="flex justify-between"><span>Payment</span>{badgePayment(detailData.payment_status)}</div>
-                        <div className="flex justify-between"><span>Posting</span><Badge variant="outline">{detailData.posting_status}</Badge></div>
-                        <p className="text-[10px] text-muted-foreground">Ledger: Debit {detailData.category} Expense / Credit {detailData.payment_method} {detailData.tax_amount?` • Tax → Tax account`: ""}</p>
+                        <div className="flex justify-between font-bold border-t pt-1"><span>Total</span><span>UGX {Number(detailData.total_amount??detailData.amount ?? 0).toLocaleString()} {detailData.currency ?? "UGX"}</span></div>
+                        <div className="flex justify-between"><span>Approval</span>{badgeApproval(detailData.approval_status ?? "DRAFT")}</div>
+                        <div className="flex justify-between"><span>Payment</span>{badgePayment(detailData.payment_status ?? "UNPAID")}</div>
+                        <div className="flex justify-between"><span>Posting</span><Badge variant="outline">{detailData.posting_status ?? "UNPOSTED"}</Badge></div>
+                        <p className="text-[10px] text-muted-foreground">Ledger: Debit {detailData.expense_categories?.name ?? detailData.category ?? "—"} Expense / Credit {detailData.payment_method ?? "—"} {detailData.tax_amount?` • Tax → Tax account`: ""}</p>
                       </CardContent></Card>
                       <Card className="md:col-span-2"><CardContent className="p-3 text-xs">Created: {detailData.created_by?.slice(0,8)} @ {new Date(detailData.created_at).toLocaleString()} • Submitted: {detailData.submitted_by?.slice(0,8) ?? "—"} • Approved: {detailData.approved_by?.slice(0,8) ?? "—"} • Paid: {detailData.paid_by?.slice(0,8) ?? "—"} • ReversalOf: {detailData.reversal_of ?? "—"} • Idempotency: {detailData.idempotency_key?.slice(0,8) ?? "—"}</CardContent></Card>
                       <div className="flex flex-wrap gap-2 md:col-span-2">
@@ -775,7 +796,7 @@ export default function ExpensesPage(){
                             setBusy("detach");
                             try{
                               const r=await fetch(`/api/expenses?attachment_id=${a.id}`,{method:"DELETE"});
-                              const j=await r.json().catch(()=>({})); if(!r.ok) alert(j.error || "Failed to remove attachment."); else openDetail(detailData);
+                              const j=await r.json().catch(()=>({})); if(!r.ok) alert(j.error || "Failed to remove attachment."); else { await reloadExpenses(); await openDetail(detailData); }
                             }finally{ setBusy(null); }
                           }}><Trash2 className="h-4 w-4"/></Button>}</TableCell></TableRow>)}
                         </TableBody></Table>

@@ -140,7 +140,7 @@ export async function getSalesByProduct(params: ReportFilters) {
   const { data: sales } = await salesQ;
   const ids = (sales ?? []).map((s: any) => s.id);
   if (!ids.length) return [];
-  const { data: items } = await sb.from('sale_items').select('product_id, quantity, unit_price, discount, subtotal, products(name, category_id, categories:category_id(name))').in('sale_id', ids);
+  const { data: items } = await sb.from('sale_items').select('product_id, quantity, unit_price, discount, subtotal, product_name_snapshot, products(name, category_id, categories:category_id(name))').in('sale_id', ids);
   // need batch cost for COGS per product
   const { data: batchItems } = await sb.from('sale_items').select('product_id, quantity, batch_id, product_batches(purchase_price)').in('sale_id', ids);
   const costMap: Record<string, number> = {};
@@ -148,7 +148,7 @@ export async function getSalesByProduct(params: ReportFilters) {
   const agg: Record<string, any> = {};
   for (const it of (items ?? []) as any[]) {
     const pid = it.product_id;
-    if (!agg[pid]) agg[pid] = { product_id: pid, product_name: it.products?.name ?? pid, quantity: 0, revenue: 0, discount: 0, cogs: 0 };
+    if (!agg[pid]) agg[pid] = { product_id: pid, product_name: it.products?.name ?? it.product_name_snapshot ?? pid ?? "Deleted product", quantity: 0, revenue: 0, discount: 0, cogs: 0 };
     agg[pid].quantity += Number(it.quantity);
     agg[pid].revenue += Number(it.subtotal ?? it.quantity * it.unit_price - (it.discount ?? 0));
     agg[pid].discount += Number(it.discount ?? 0);
@@ -358,7 +358,7 @@ export async function getStockValuation(params: ReportFilters) {
 export async function getStockMovements(params: ReportFilters & { movement_type?: string }) {
   const sb: any = await getSB();
   const page = params.page ?? 1; const perPage = params.perPage ?? 50;
-  let q = sb.from('stock_movements').select('id, product_id, batch_id, branch_id, movement_type, quantity, reference_type, reference_id, unit_cost, notes, created_by, created_at, products(name), product_batches(batch_number)', { count: 'exact' }).order('created_at', { ascending: false });
+  let q = sb.from('stock_movements').select('id, product_id, batch_id, branch_id, movement_type, quantity, reference_type, reference_id, unit_cost, notes, created_by, created_at, product_name_snapshot, batch_number_snapshot, products(name), product_batches(batch_number)', { count: 'exact' }).order('created_at', { ascending: false });
   if (params.branch_id) q = q.eq('branch_id', params.branch_id);
   if (params.product_id) q = q.eq('product_id', params.product_id);
   if ((params as any).movement_type) q = q.eq('movement_type', (params as any).movement_type);

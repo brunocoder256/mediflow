@@ -209,7 +209,7 @@ export default function CashierPage(){
           salesperson={receiptData.salesperson}
           handover_status={receiptData.handoverStatus}
           customer={receiptData.customer}
-          items={(receiptData.items ?? []).map((it:any)=>({ name: it.products?.name ?? it.name ?? String(it.product_id).slice(0,8), quantity: it.quantity, unit_price: Number(it.unit_price ?? 0), discount: Number(it.discount ?? 0), tax: Number(it.tax ?? 0), subtotal: Number(it.subtotal ?? 0) }))}
+          items={(receiptData.items ?? []).map((it:any)=>({ name: it.product_name_snapshot ?? it.products?.name ?? it.name ?? (it.product_id ? String(it.product_id).slice(0,8) : "Deleted product"), quantity: it.quantity, unit_price: Number(it.unit_price ?? 0), discount: Number(it.discount ?? 0), tax: Number(it.tax ?? 0), subtotal: Number(it.subtotal ?? 0) }))}
           subtotal={Number(receiptData.subtotal ?? 0)}
           discount={Number(receiptData.discount ?? 0)}
           tax={0}
@@ -323,7 +323,7 @@ export default function CashierPage(){
             <div className="rounded border p-3 bg-muted/10 text-sm max-h-40 overflow-y-auto">
               {(selected?.items ?? []).map((it:any,i:number)=>(
                 <div key={i} className="flex justify-between">
-                  <span>{it.products?.name ?? it.name ?? it.product_id?.slice(0,8)} × {it.quantity}</span>
+                  <span>{it.product_name_snapshot ?? it.products?.name ?? it.name ?? it.product_id?.slice(0,8) ?? "Deleted product"} × {it.quantity}</span>
                   <span>{formatUGX(it.subtotal)}</span>
                 </div>
               ))}

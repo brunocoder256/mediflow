@@ -72,7 +72,7 @@ export function SessionContextProvider({ children }: { children: React.ReactNode
   const [data, setData] = React.useState<SessionPayload>(EMPTY_SESSION);
   const [loading, setLoading] = React.useState(true);
 
-  const load = React.useCallback(async () => {
+  const load = React.useCallback(async (opts?: { force?: boolean }) => {
     const scope = getIdentityScope();
     if (!scope) {
       setData(EMPTY_SESSION);
@@ -83,13 +83,17 @@ export function SessionContextProvider({ children }: { children: React.ReactNode
     setLoading(true);
     try {
       const payload = normalizePayload(
-        await cachedFetch<unknown>("/api/session-context", undefined, { staleWhileRevalidateMs: 0 }),
+        await cachedFetch<unknown>("/api/session-context", undefined, {
+          forceNetwork: true,
+          staleWhileRevalidateMs: 0,
+        }),
       );
       if (!isIdentityCurrent(scope, generation)) return;
       setData(payload);
       if (payload.gate) cacheGate(payload.gate, scope);
     } catch {
-      if (isIdentityCurrent(scope, generation)) setData(EMPTY_SESSION);
+      // Keep last known session/gate on transient failures so banner/dashboard
+      // don't regress to yesterday/empty when offline or a refresh hiccups.
     } finally {
       if (isIdentityCurrent(scope, generation)) setLoading(false);
     }
@@ -102,9 +106,15 @@ export function SessionContextProvider({ children }: { children: React.ReactNode
     };
     run();
     const unsubscribe = subscribeToIdentityChanges(run);
+    const refresh = () => { if (active && typeof navigator !== "undefined" && navigator.onLine) void load({ force: true }); };
+    window.addEventListener("online", refresh);
+    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
       unsubscribe();
+      window.removeEventListener("online", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [load]);
 

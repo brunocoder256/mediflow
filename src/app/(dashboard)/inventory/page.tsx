@@ -88,7 +88,7 @@ export default function InventoryPage() {
   const productOptions = React.useMemo(()=>{
     const map = new Map<string,{product_id:string; name:string}>();
     for(const b of stockMerge as any[]){
-      if(!map.has(b.product_id)) map.set(b.product_id, { product_id:b.product_id, name: b.products?.name || b.product_id.slice(0,8) });
+      if(b.product_id && !map.has(b.product_id)) map.set(b.product_id, { product_id:b.product_id, name: b.product_name_snapshot || b.products?.name || b.product_id.slice(0,8) });
     }
     return Array.from(map.values());
   },[stockMerge]);
@@ -376,7 +376,7 @@ export default function InventoryPage() {
         notes: adjustForm.reason,
         created_by: (await sb.auth.getUser()).data.user?.id ?? null,
       });
-      alert(`Adjusted ${(batch as any).products?.name||(batch as any).product_id.slice(0,8)} batch ${(batch as any).batch_number}: ${qty>0?"+":""}${qty} → ${newQty}`);
+      alert(`Adjusted ${(batch as any).products?.name||(batch as any).product_id?.slice(0,8)||"Product"} batch ${(batch as any).batch_number}: ${qty>0?"+":""}${qty} → ${newQty}`);
       setShowAdjustment(false); setAdjustForm({batch_id:"", quantity:"", reason:"", type:"ADJUSTMENT_IN"});
       fetchData();
     }catch(e:any){ alert(e.message); }
@@ -556,7 +556,7 @@ export default function InventoryPage() {
                 <Table><TableHeader><TableRow><TableHead>Product</TableHead><TableHead>Generic / SKU</TableHead><TableHead>Batch</TableHead><TableHead>Location</TableHead><TableHead className="text-right">Avail</TableHead><TableHead>FEFO</TableHead><TableHead>Expiry</TableHead><TableHead className="text-right">Value</TableHead><TableHead>Status</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
                   {rows.map((r:any)=>(
                     <TableRow key={r.id} className="hover:bg-muted/40">
-                      <TableCell className="font-medium max-w-[180px] truncate">{r.products?.name ?? r.product_id.slice(0,8)}{r.pendingSync && <Badge variant="warning" className="ml-1 text-[10px]">Pending</Badge>}<div className="text-xs text-muted-foreground truncate">{r.products?.sku||""} {r.products?.barcode ? `• ${r.products.barcode}`:""}</div></TableCell>
+                      <TableCell className="font-medium max-w-[180px] truncate">{r.product_name_snapshot ?? r.products?.name ?? r.product_id?.slice(0,8) ?? "Deleted product"}{r.pendingSync && <Badge variant="warning" className="ml-1 text-[10px]">Pending</Badge>}<div className="text-xs text-muted-foreground truncate">{r.products?.sku||""} {r.products?.barcode ? `• ${r.products.barcode}`:""}</div></TableCell>
                       <TableCell className="text-xs text-muted-foreground">{(r as any).products?.generic_name||"—"}<div className="text-xs">{(r as any).products?.sku||""}</div></TableCell>
                       <TableCell className="font-mono text-xs">{r.batch_number}<div className="text-xs text-muted-foreground">Recv {r.quantity_received}</div></TableCell>
                       <TableCell><Badge variant="outline">{r.branches?.name ?? r.branch_id.slice(0,6)}</Badge></TableCell>
@@ -706,7 +706,7 @@ export default function InventoryPage() {
                       <div className="flex items-center gap-1 flex-wrap">
                         <Badge variant={d.type==="EXPIRED"?"destructive":d.type==="DAMAGED"?"warning":"secondary"}>{d.type}</Badge>
                         {d.pendingSync && <Badge variant="warning" className="text-[10px]">Pending</Badge>}
-                        <span className="truncate font-medium">{d.products?.name ?? d.product_name ?? d.product_id.slice(0,8)}</span>
+                        <span className="truncate font-medium">{d.products?.name ?? d.product_name_snapshot ?? d.product_name ?? d.product_id?.slice(0,8) ?? "Deleted product"}</span>
                       </div>
                       <div className="text-xs text-muted-foreground">{d.batch_number ?? d.product_batches?.batch_number ?? "—"} • {d.quantity} u @ UGX {Number(d.unit_cost).toLocaleString()} = <span className="font-semibold text-foreground">UGX {Number(d.value ?? Number(d.quantity)*Number(d.unit_cost)).toLocaleString()}</span>{d.method ? ` • ${DISPOSAL_METHODS[d.method] ?? d.method}` : ""}</div>
                     </div>
@@ -841,7 +841,7 @@ export default function InventoryPage() {
           {showMovementDetail && (
             <div className="space-y-3 text-sm">
               <div className="grid grid-cols-2 gap-2 border rounded p-3">
-                <div><span className="text-muted-foreground">Product:</span> {(showMovementDetail as any).products?.name || showMovementDetail.product_id.slice(0,8)}</div>
+                <div><span className="text-muted-foreground">Product:</span> {(showMovementDetail as any).product_name_snapshot || (showMovementDetail as any).products?.name || showMovementDetail.product_id?.slice(0,8) || "Deleted product"}</div>
                 <div><span className="text-muted-foreground">Batch:</span> {(showMovementDetail as any).product_batches?.batch_number || showMovementDetail.batch_id?.slice(0,8) || "—"}</div>
                 <div><span className="text-muted-foreground">Qty:</span> <strong className={Number(showMovementDetail.quantity)>0?"text-success":"text-destructive"}>{Number(showMovementDetail.quantity)>0?"+":""}{showMovementDetail.quantity}</strong></div>
                 <div><span className="text-muted-foreground">Type:</span> <Badge>{showMovementDetail.movement_type}</Badge></div>
@@ -877,6 +877,6 @@ function MovementsTable({onSelect}:{onSelect:(m:any)=>void}){
       <div className="flex flex-wrap gap-2 p-3 border-b">
         <Select value={type} onChange={e=>setType(e.target.value)} className="w-[180px]"><option value="all">All Types</option><option value="PURCHASE">PURCHASE</option><option value="SALE">SALE</option><option value="TRANSFER_IN">TRANSFER_IN</option><option value="TRANSFER_OUT">TRANSFER_OUT</option><option value="ADJUSTMENT_IN">ADJUSTMENT_IN</option><option value="ADJUSTMENT_OUT">ADJUSTMENT_OUT</option><option value="EXPIRED">EXPIRED</option><option value="DAMAGED">DAMAGED</option></Select>
       </div>
-      <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Product</TableHead><TableHead>Batch</TableHead><TableHead>Type</TableHead><TableHead className="text-right">Qty</TableHead><TableHead>Ref</TableHead><TableHead>User</TableHead></TableRow></TableHeader><TableBody>{filtered.slice(0,50).map((m:any)=><TableRow key={m.id} className="cursor-pointer hover:bg-muted/50" onClick={()=>onSelect(m)}><TableCell className="text-xs">{new Date(m.created_at).toLocaleDateString()} {new Date(m.created_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</TableCell><TableCell className="text-sm">{m.products?.name ?? m.product_id.slice(0,6)}</TableCell><TableCell className="font-mono text-xs">{m.product_batches?.batch_number ?? m.batch_id?.slice(0,6) ?? "—"}</TableCell><TableCell><Badge variant="secondary" className="text-xs">{m.movement_type}</Badge></TableCell><TableCell className={`text-right font-medium ${Number(m.quantity)>0?"text-green-600":"text-destructive"}`}>{Number(m.quantity)>0?"+":""}{m.quantity}</TableCell><TableCell className="font-mono text-xs">{m.reference_type ?? ""} {m.reference_id?.slice(0,6) ?? ""}</TableCell><TableCell className="text-xs">{m.created_by?.slice(0,6) ?? "—"}</TableCell></TableRow>)}</TableBody></Table></div>
+      <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Product</TableHead><TableHead>Batch</TableHead><TableHead>Type</TableHead><TableHead className="text-right">Qty</TableHead><TableHead>Ref</TableHead><TableHead>User</TableHead></TableRow></TableHeader><TableBody>{filtered.slice(0,50).map((m:any)=><TableRow key={m.id} className="cursor-pointer hover:bg-muted/50" onClick={()=>onSelect(m)}><TableCell className="text-xs">{new Date(m.created_at).toLocaleDateString()} {new Date(m.created_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</TableCell><TableCell className="text-sm">{m.product_name_snapshot ?? m.products?.name ?? m.product_id?.slice(0,6) ?? "Deleted product"}</TableCell><TableCell className="font-mono text-xs">{m.product_batches?.batch_number ?? m.batch_number_snapshot ?? m.batch_id?.slice(0,6) ?? "—"}</TableCell><TableCell><Badge variant="secondary" className="text-xs">{m.movement_type}</Badge></TableCell><TableCell className={`text-right font-medium ${Number(m.quantity)>0?"text-green-600":"text-destructive"}`}>{Number(m.quantity)>0?"+":""}{m.quantity}</TableCell><TableCell className="font-mono text-xs">{m.reference_type ?? ""} {m.reference_id?.slice(0,6) ?? ""}</TableCell><TableCell className="text-xs">{m.created_by?.slice(0,6) ?? "—"}</TableCell></TableRow>)}</TableBody></Table></div>
     </CardContent></Card>;
 }

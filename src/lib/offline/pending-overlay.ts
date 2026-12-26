@@ -91,6 +91,22 @@ export interface PendingProductRow {
 const pendingProductsQuery = () =>
   db.cachedProducts.where("sync_status").equals("pending").toArray();
 
+const pendingProductDeletesQuery = () =>
+  db.syncQueue.where("table_name").equals("products").toArray();
+
+export function usePendingDeletedProductIds(): Set<string> {
+  const rows = useLiveRows(pendingProductDeletesQuery);
+  return React.useMemo(
+    () => new Set(
+      rows
+        .filter((e: any) => e.status === "pending" && (e.payload as any)?.action === "delete")
+        .map((e: any) => String((e.payload as any)?.id ?? ""))
+        .filter(Boolean),
+    ),
+    [rows],
+  );
+}
+
 const pendingSuppliersQuery = () =>
   db.cachedSuppliers.where("sync_status").equals("pending").toArray();
 
