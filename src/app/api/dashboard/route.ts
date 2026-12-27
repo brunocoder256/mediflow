@@ -128,8 +128,8 @@ export async function GET(req: Request) {
     // Valuation & profit (today + prior comparison for profit/expenses)
     const [valuation, profit, yesterdayProfit] = await Promise.all([
       getInventoryValuation({ branch_id }),
-      getNetProfitReport({ branch_id, date_from: todayStart, date_to: tomorrowStart }),
-      getNetProfitReport({ branch_id, date_from: yesterdayStart, date_to: todayStart }),
+      getNetProfitReport({ branch_id, date_from: todayStart, date_to: tomorrowStart, expense_date_from: todayKey, expense_date_to: todayKey }),
+      getNetProfitReport({ branch_id, date_from: yesterdayStart, date_to: todayStart, expense_date_from: yesterdayKey, expense_date_to: yesterdayKey }),
     ]);
 
     // Pending purchases

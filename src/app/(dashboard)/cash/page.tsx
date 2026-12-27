@@ -55,6 +55,13 @@ type SessionRow = {
   opened_at: string;
   closed_at: string | null;
   notes: string | null;
+  opening_notes: string | null;
+  closing_notes: string | null;
+  closed_by: string | null;
+  approved_by: string | null;
+  cashier_name?: string | null;
+  closed_by_name?: string | null;
+  approved_by_name?: string | null;
   cash_registers?: { name: string; code: string } | null;
   cashiers?: { full_name: string } | null;
   profiles?: { full_name: string } | null;
@@ -393,14 +400,14 @@ export default function CashPage() {
   const historyRows = React.useMemo(()=>{
     const out: any[] = [];
     for (const s of pendingCash.sessions as any[]) {
-      out.push({ _kind: "PENDING", _id: s.id, _note: "Session open queued offline", opened_at: s.opened_at, register: (s as any).register_name ?? "—", float: null, expected: null, closing: null, variance: null, _status: "PENDING_SYNC" });
+      out.push({ _kind: "PENDING", _id: s.id, _note: "Session open queued offline", shift: s.notes ?? "—", cashier: "Current user", opened_at: s.opened_at, closed_at: null, closed_by: null, register: (s as any).register_name ?? "—", float: null, expected: null, closing: null, variance: null, _status: "PENDING_SYNC" });
     }
     for (const a of pendingCash.actions as any[]) {
       const pl: any = a.payload ?? {};
-      out.push({ _kind: "PENDING", _id: a.id, _note: (a.kind === "CLOSE" ? "Close queued offline" : "Approval queued offline") + ` · session ${String(pl.session_id ?? "").slice(0, 8)}`, opened_at: a.created_at ?? a.queued_at ?? new Date().toISOString(), register: "—", float: null, expected: null, closing: a.kind === "CLOSE" ? pl.closing_cash : null, variance: null, _status: "PENDING_SYNC" });
+      out.push({ _kind: "PENDING", _id: a.id, _note: (a.kind === "CLOSE" ? "Close queued offline" : "Approval queued offline") + ` · session ${String(pl.session_id ?? "").slice(0, 8)}`, shift: pl.notes ?? "—", cashier: "Current user", opened_at: a.created_at ?? a.queued_at ?? new Date().toISOString(), closed_at: a.kind === "CLOSE" ? (a.created_at ?? null) : null, closed_by: "Current user", register: "—", float: null, expected: null, closing: a.kind === "CLOSE" ? pl.closing_cash : null, variance: null, _status: "PENDING_SYNC" });
     }
     for (const s of history.data) {
-      out.push({ _kind: "SERVER", _id: s.id, _note: null, opened_at: s.opened_at, register: s.cash_registers?.name ?? s.register_id.slice(0, 8), float: s.opening_float, expected: s.status === "CLOSED" || s.status === "APPROVED" ? s.expected_cash : null, closing: s.closing_cash, variance: s.cash_variance, _status: s.status, _raw: s });
+      out.push({ _kind: "SERVER", _id: s.id, _note: null, shift: s.opening_notes ?? s.notes ?? "—", closing_note: s.closing_notes ?? null, cashier: s.cashier_name ?? "—", closed_by: s.closed_by_name ?? "—", opened_at: s.opened_at, closed_at: s.closed_at, register: s.cash_registers?.name ?? s.register_id.slice(0, 8), float: s.opening_float, expected: s.status === "CLOSED" || s.status === "APPROVED" ? s.expected_cash : null, closing: s.closing_cash, variance: s.cash_variance, _status: s.status, _raw: s });
     }
     return out;
   }, [pendingCash.sessions, pendingCash.actions, history.data]);
@@ -463,8 +470,14 @@ export default function CashPage() {
                 <div className="space-y-4">
                   <div className="flex flex-wrap gap-2 text-sm">
                     <Badge variant="outline">{current.cash_registers?.name ?? "Register"}</Badge>
+                    <Badge variant="outline">{current.cashier_name ?? "Cashier"}</Badge>
                     <span className="text-muted-foreground">Opened {new Date(current.opened_at).toLocaleString()}</span>
                   </div>
+                  {(current.opening_notes ?? current.notes) && (
+                    <div className="rounded-md border bg-muted/20 px-3 py-2 text-sm">
+                      <span className="text-muted-foreground">Shift:</span> <span className="font-medium">{current.opening_notes ?? current.notes}</span>
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                     <div className="rounded-md border bg-muted/20 p-3">
                       <p className="text-xs text-muted-foreground">Opening float</p>
@@ -542,7 +555,10 @@ export default function CashPage() {
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b text-left text-muted-foreground">
+                          <th className="p-3 font-medium">Shift / Description</th>
+                          <th className="p-3 font-medium">Cashier</th>
                           <th className="p-3 font-medium">Opened</th>
+                          <th className="p-3 font-medium">Closed</th>
                           <th className="p-3 font-medium">Register</th>
                           <th className="p-3 font-medium">Float</th>
                           <th className="p-3 font-medium">Expected</th>
@@ -555,9 +571,24 @@ export default function CashPage() {
                       <tbody>
                         {historyRows.slice((page - 1) * perPage, page * perPage).map((s: any) => (
                           <tr key={s._id} className={s._kind === "PENDING" ? "border-b bg-amber-50/50" : "border-b"}>
+                            <td className="p-3 max-w-[180px]">
+                              <span className="block truncate font-medium" title={s.shift}>{s.shift}</span>
+                              {s._kind === "SERVER" && s.closing_note && (
+                                <span className="block truncate text-[11px] text-muted-foreground" title={s.closing_note}>Close: {s.closing_note}</span>
+                              )}
+                              {s._kind === "PENDING" && <div className="text-[11px] text-amber-600">{s._note}</div>}
+                            </td>
+                            <td className="p-3 text-xs">
+                              {s.cashier}
+                              {s.closed_by && s._kind === "SERVER" && s._raw.closed_by && (
+                                <div className="text-[11px] text-muted-foreground">Closed by {s.closed_by}</div>
+                              )}
+                            </td>
                             <td className="p-3 text-xs">
                               {new Date(s.opened_at).toLocaleString()}
-                              {s._kind === "PENDING" && <div className="text-[11px] text-amber-600">{s._note}</div>}
+                            </td>
+                            <td className="p-3 text-xs">
+                              {s.closed_at ? new Date(s.closed_at).toLocaleString() : "—"}
                             </td>
                             <td className="p-3">{s.register}</td>
                             <td className="p-3">{s.float != null ? fmt(s.float) : "—"}</td>
@@ -648,7 +679,7 @@ export default function CashPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="open-notes">Notes (optional)</Label>
+              <Label htmlFor="open-notes">Shift / Description (optional)</Label>
               <Input id="open-notes" placeholder="e.g. Morning shift" value={openForm.notes} onChange={(e) => setOpenForm((f) => ({ ...f, notes: e.target.value }))} />
             </div>
           </div>
@@ -710,8 +741,8 @@ export default function CashPage() {
               <Input id="closing-cash" type="number" placeholder="e.g. 284000" value={closeForm.closing_cash} onChange={(e) => setCloseForm((f) => ({ ...f, closing_cash: e.target.value }))} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="close-notes">Notes (optional)</Label>
-              <Input id="close-notes" placeholder="Shift end" value={closeForm.notes} onChange={(e) => setCloseForm((f) => ({ ...f, notes: e.target.value }))} />
+              <Label htmlFor="close-notes">Closing Notes (optional)</Label>
+              <Input id="close-notes" placeholder="e.g. Shift end, handover complete" value={closeForm.notes} onChange={(e) => setCloseForm((f) => ({ ...f, notes: e.target.value }))} />
             </div>
           </div>
           <DialogFooter>

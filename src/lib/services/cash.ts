@@ -36,7 +36,21 @@ export async function getCurrentSession(branchId?: string) {
   let q = sb.from('cash_sessions').select('*, cash_registers(name,code)').eq('status', 'OPEN').order('opened_at', { ascending: false }).limit(1);
   if (branchId) q = q.eq('branch_id', branchId);
   const { data } = await q.maybeSingle();
-  return data;
+  if (!data) return null;
+  const ids = [data.cashier_id, data.closed_by, data.approved_by].filter(Boolean);
+  let profiles: any[] = [];
+  if (ids.length) {
+    const { data: rows } = await sb.from('profiles').select('id, full_name').in('id', ids);
+    profiles = rows ?? [];
+  }
+  const names = Object.fromEntries(profiles.map((p:any)=>[p.id, p.full_name]));
+  return {
+    ...data,
+    opening_notes: data.opening_notes ?? data.notes ?? null,
+    cashier_name: names[data.cashier_id] ?? null,
+    closed_by_name: names[data.closed_by] ?? null,
+    approved_by_name: names[data.approved_by] ?? null,
+  };
 }
 export async function openCashSession(input: { register_id: string; branch_id: string; opening_float: number; notes?: string }) {
   const sb: any = await getSB();
@@ -50,6 +64,7 @@ export async function openCashSession(input: { register_id: string; branch_id: s
     cashier_id: pid,
     opening_float: input.opening_float,
     status: 'OPEN',
+    opening_notes: input.notes ?? null,
     notes: input.notes ?? null,
   }).select().single();
   if (error) throw new Error(error.message);
@@ -127,7 +142,7 @@ export async function closeCashSession(input: { session_id: string; closing_cash
     status,
     closed_at: new Date().toISOString(),
     closed_by: pid,
-    notes: input.notes ?? null,
+    closing_notes: input.notes ?? null,
   }).eq('id', input.session_id).select().single();
   if (error) throw new Error(error.message);
   await createAuditLog('CASH_SESSION_CLOSED', 'cash_sessions', input.session_id, summary.session, { ...data, variance });
@@ -136,12 +151,13 @@ export async function closeCashSession(input: { session_id: string; closing_cash
 export async function approveCashSession(sessionId: string, notes?: string) {
   const sb: any = await getSB();
   const pid = await getProfileId();
-  const { data, error } = await sb.from('cash_sessions').update({
+  const update: any = {
     status: 'APPROVED',
     approved_by: pid,
     approved_at: new Date().toISOString(),
-    notes,
-  }).eq('id', sessionId).select().single();
+  };
+  if (notes) update.closing_notes = notes;
+  const { data, error } = await sb.from('cash_sessions').update(update).eq('id', sessionId).select().single();
   if (error) throw new Error(error.message);
   await createAuditLog('CASH_SESSION_APPROVED', 'cash_sessions', sessionId, null, data);
   return data;
@@ -154,5 +170,29 @@ export async function getSessions(params: { branch_id?: string; status?: string;
   const from = ((params.page ?? 1)-1)*(params.perPage ?? 20);
   const { data, error, count } = await q.range(from, from+(params.perPage??20)-1);
   if (error) throw new Error(error.message);
-  return { data, count };
+  let rows = data ?? [];
+  const registerIds = [...new Set(rows.map((r:any)=>r.register_id).filter(Boolean))];
+  const profileIds = [...new Set(rows.flatMap((r:any)=>[r.cashier_id, r.closed_by, r.approved_by]).filter(Boolean))];
+  let registers: any[] = [];
+  let profiles: any[] = [];
+  if (registerIds.length) {
+    const { data: rr } = await sb.from('cash_registers').select('id, name, code').in('id', registerIds);
+    registers = rr ?? [];
+  }
+  if (profileIds.length) {
+    const { data: pp } = await sb.from('profiles').select('id, full_name').in('id', profileIds);
+    profiles = pp ?? [];
+  }
+  const registerMap = Object.fromEntries(registers.map((r:any)=>[r.id, r]));
+  const profileMap = Object.fromEntries(profiles.map((p:any)=>[p.id, p.full_name]));
+  rows = rows.map((r:any)=>({
+    ...r,
+    opening_notes: r.opening_notes ?? (!r.closed_at ? r.notes : null),
+    closing_notes: r.closing_notes ?? (r.closed_at ? r.notes : null),
+    cash_registers: registerMap[r.register_id] ?? null,
+    cashier_name: profileMap[r.cashier_id] ?? null,
+    closed_by_name: profileMap[r.closed_by] ?? null,
+    approved_by_name: profileMap[r.approved_by] ?? null,
+  }));
+  return { data: rows, count };
 }

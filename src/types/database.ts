@@ -1028,6 +1028,8 @@ export interface CashSession {
     approved_by: string | null;
     approved_at: string | null;
     notes: string | null;
+    opening_notes: string | null;
+    closing_notes: string | null;
     created_at: string;
     updated_at: string;
 }

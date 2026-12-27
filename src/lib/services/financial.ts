@@ -48,15 +48,17 @@ export async function getCOGSReport(params: { branch_id?: string; date_from?: st
   return { cogs: roundToCents(cogs), grossSales: roundToCents(grossSales), totalDiscount: roundToCents(totalDiscount), refundTotal: roundToCents(refundTotal), netSales, grossProfit, margin, salesCount: saleIds.length, rawItems: items };
 }
 
-export async function getNetProfitReport(params: { branch_id?: string; date_from?: string; date_to?: string } = {}) {
+export async function getNetProfitReport(params: { branch_id?: string; date_from?: string; date_to?: string; expense_date_from?: string; expense_date_to?: string } = {}) {
   const cogsReport = await getCOGSReport(params);
   const sb: any = await getSB();
+  const expFrom = params.expense_date_from ?? params.date_from;
+  const expTo = params.expense_date_to ?? params.date_to;
   let expQ = sb.from('expenses').select('total_amount, amount, posting_status, approval_status, is_reversal').eq('organization_id', await getOrgId());
   // Approved + Posted, not reversed/cancelled — real operating expenses
   expQ = expQ.eq('posting_status','POSTED').eq('approval_status','APPROVED');
   if (params.branch_id) expQ = expQ.eq('branch_id', params.branch_id);
-  if (params.date_from) expQ = expQ.gte('expense_date', params.date_from);
-  if (params.date_to) expQ = expQ.lte('expense_date', params.date_to);
+  if (expFrom) expQ = expQ.gte('expense_date', expFrom);
+  if (expTo) expQ = expQ.lte('expense_date', expTo);
   const { data: exps, error } = await expQ;
   let totalExpenses = 0;
   if (!error && exps) {
@@ -67,8 +69,8 @@ export async function getNetProfitReport(params: { branch_id?: string; date_from
     // fallback legacy
     let q2 = sb.from('expenses').select('amount').eq('status','APPROVED');
     if (params.branch_id) q2 = q2.eq('branch_id', params.branch_id);
-    if (params.date_from) q2 = q2.gte('expense_date', params.date_from);
-    if (params.date_to) q2 = q2.lte('expense_date', params.date_to);
+    if (expFrom) q2 = q2.gte('expense_date', expFrom);
+    if (expTo) q2 = q2.lte('expense_date', expTo);
     const { data: exps2 } = await q2;
     totalExpenses = (exps2 ?? []).reduce((s:any,e:any)=>s+Number(e.amount),0);
   }
